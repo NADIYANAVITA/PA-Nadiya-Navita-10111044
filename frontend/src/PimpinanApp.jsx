@@ -1,0 +1,3732 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import ConfirmModal from './ConfirmModal';
+import ProfilPage from './ProfilPage';
+import logoInit from './assets/logo-init.webp';
+import {
+  createDivisionApi,
+  createTeamApi,
+  decidePengajuanApi,
+  decideWfaRequestApi,
+  deleteDivisionApi,
+  deleteTeamApi,
+  fetchDivisionsApi,
+  fetchNotificationsApi,
+  fetchPimpinanDashboardApi,
+  fetchPimpinanEvaluasiApi,
+  fetchPimpinanLaporanApi,
+  fetchPimpinanPengajuanApi,
+  fetchPimpinanPergerakanApi,
+  fetchPimpinanPresensiApi,
+  fetchSettingsApi,
+  fetchTeamApi,
+  fetchWfaRequestsApi,
+  readAllNotificationsApi,
+  storeEvaluasiApi,
+  updateDivisionApi,
+  updateSettingsApi,
+  updateTeamApi,
+} from './services/api';
+import {
+  DEFAULT_DIVISIONS,
+  DEFAULT_SETTINGS,
+  PIMPINAN_NOTIF_STORAGE_KEY,
+  TEAM_STORAGE_KEY,
+  evaluateClockOutStatus,
+  getScheduleForDate,
+  isMarketingScopeMember,
+  loadCachedDivisions,
+  loadCachedSettings,
+  pushLocalTimNotification,
+  readStorageJson,
+  saveCachedDivisions,
+  saveCachedSettings,
+  writeStorageJson,
+} from './utils/workConfig';
+import './App.css';
+
+const EVAL_STORAGE_KEY = 'sihadir_evaluations_v1';
+const WFA_REQUESTS_KEY = 'sihadir_wfa_requests_v1';
+
+const INDICATORS = [
+  { key: 'kedisiplinan', label: 'Kedisiplinan Kehadiran', tone: 'mint' },
+  { key: 'kesesuaian', label: 'Kesesuaian Rencana & Realisasi', tone: 'sky' },
+  { key: 'penyelesaian', label: 'Penyelesaian Pekerjaan', tone: 'lavender' },
+  { key: 'inisiatif', label: 'Inisiatif Kerja', tone: 'peach' },
+  { key: 'laporan', label: 'Kelengkapan Laporan Harian', tone: 'pink' },
+];
+
+const DEFAULT_TEAM = [
+  {
+    id: 1,
+    name: 'Sabrina Kalesya',
+    username: 'sabrina',
+    email: 'sabrina@perusahaan.com',
+    role: 'Tim',
+    jabatan: 'Leader',
+    divisi: 'Developer',
+    phone: '088809474295',
+    alamat: 'Blok Cilaja, Cigadung, Subang',
+    nip: 'DEV-2024-001',
+  },
+  {
+    id: 2,
+    name: 'Rizky Pratama',
+    username: 'rizky',
+    email: 'rizky@perusahaan.com',
+    role: 'Tim',
+    jabatan: 'Anggota',
+    divisi: 'Creative Design',
+    phone: '081344556677',
+    alamat: 'Jl. Melati No. 14, Bandung',
+    nip: 'CRE-2024-002',
+  },
+  {
+    id: 3,
+    name: 'Aulia Rahma',
+    username: 'aulia',
+    email: 'aulia@perusahaan.com',
+    role: 'Tim',
+    jabatan: 'Anggota',
+    divisi: 'Marketing',
+    phone: '085299887766',
+    alamat: 'Jl. Cempaka Putih, Jakarta',
+    nip: 'MKT-2024-003',
+  },
+  {
+    id: 4,
+    name: 'Nadia Kusuma',
+    username: 'nadia',
+    email: 'nadia@perusahaan.com',
+    role: 'Tim',
+    jabatan: 'Leader',
+    divisi: 'Marketing',
+    phone: '081277889900',
+    alamat: 'Jl. Kemang Selatan, Jakarta',
+    nip: 'MKT-2025-004',
+  },
+  {
+    id: 5,
+    name: 'Naufal Ramadhan',
+    username: 'naufal',
+    email: 'naufal@perusahaan.com',
+    role: 'Tim',
+    jabatan: 'PKL / Magang',
+    divisi: 'Lainnya',
+    phone: '085711223344',
+    alamat: 'Jl. Margonda Raya, Depok',
+    nip: 'LAI-2026-005',
+  },
+];
+
+const TODAY_ISO = new Date().toISOString().slice(0, 10);
+
+const DEFAULT_PRESENSI = [
+  {
+    id: 101,
+    user_id: 1,
+    name: 'Sabrina Kalesya',
+    divisi: 'Developer',
+    jabatan: 'Leader',
+    tanggal: TODAY_ISO,
+    masuk: '08:54',
+    keluar: '17:05',
+    tipe: 'WFO',
+    metode: 'Selfie',
+    lokasi: 'Kantor Pusat, Jakarta',
+    status: 'Tepat Waktu',
+    status_pulang: 'Tepat Waktu',
+    keterlambatan_alasan: null,
+    foto: null,
+    foto_keluar: null,
+  },
+  {
+    id: 102,
+    user_id: 2,
+    name: 'Rizky Pratama',
+    divisi: 'Creative Design',
+    jabatan: 'Anggota',
+    tanggal: TODAY_ISO,
+    masuk: '08:56',
+    keluar: '—',
+    tipe: 'WFO',
+    pulang_tipe: 'WFA',
+    wfa_jam_request: '16:45',
+    wfa_alasan: 'Melanjutkan finalisasi desain banner klien dari rumah.',
+    wfa_status: 'Menunggu Persetujuan',
+    metode: 'Selfie',
+    lokasi: 'Kantor Pusat, Jakarta',
+    status: 'Tepat Waktu',
+    keterlambatan_alasan: null,
+    foto: null,
+    foto_keluar: null,
+  },
+  {
+    id: 103,
+    user_id: 3,
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    jabatan: 'Anggota',
+    tanggal: TODAY_ISO,
+    masuk: '09:14',
+    keluar: '—',
+    tipe: 'WFO',
+    pulang_tipe: 'WFA',
+    wfa_jam_request: '16:50',
+    wfa_alasan: 'Meeting online lanjutan bersama prospek klien sore.',
+    wfa_status: 'Menunggu Persetujuan',
+    metode: 'Selfie',
+    lokasi: 'Kantor Pusat, Jakarta',
+    status: 'Terlambat',
+    keterlambatan_alasan: 'Kepadatan lalu lintas pagi hari',
+    foto: null,
+    foto_keluar: null,
+  },
+  {
+    id: 104,
+    user_id: 4,
+    name: 'Nadia Kusuma',
+    divisi: 'Marketing',
+    jabatan: 'Leader',
+    tanggal: TODAY_ISO,
+    masuk: '08:50',
+    keluar: '17:05',
+    tipe: 'WFO',
+    metode: 'Selfie',
+    lokasi: 'Kantor Pusat, Jakarta',
+    status: 'Tepat Waktu',
+    status_pulang: 'Tepat Waktu',
+    keterlambatan_alasan: null,
+    foto: null,
+    foto_keluar: null,
+  },
+];
+
+const DEFAULT_WFA_REQUESTS = [
+  {
+    id: 102,
+    user_id: 2,
+    email: 'rizky@perusahaan.com',
+    name: 'Rizky Pratama',
+    divisi: 'Creative Design',
+    jabatan: 'Anggota',
+    tanggal: TODAY_ISO,
+    masuk: '08:56',
+    keluar: '—',
+    wfa_jam_request: '16:45',
+    wfa_alasan: 'Melanjutkan finalisasi desain banner klien dari rumah.',
+    wfa_status: 'Menunggu Persetujuan',
+    wfa_catatan_penolakan: null,
+    foto_keluar: null,
+  },
+  {
+    id: 103,
+    user_id: 3,
+    email: 'aulia@perusahaan.com',
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    jabatan: 'Anggota',
+    tanggal: TODAY_ISO,
+    masuk: '09:14',
+    keluar: '—',
+    wfa_jam_request: '16:50',
+    wfa_alasan: 'Meeting online lanjutan bersama prospek klien sore.',
+    wfa_status: 'Menunggu Persetujuan',
+    wfa_catatan_penolakan: null,
+    foto_keluar: null,
+  },
+];
+
+const DEFAULT_PERGERAKAN = [
+  {
+    id: 201,
+    user_id: 2,
+    name: 'Rizky Pratama',
+    divisi: 'Creative Design',
+    tanggal: TODAY_ISO,
+    jenis: 'kunjungan_kerja',
+    jam_mulai: '10:15',
+    jam_selesai: '13:00',
+    jam_kembali: '12:52',
+    tujuan_alasan: 'Kunjungan desain UI ke Klien PT Nusantara',
+    status: 'Selesai',
+    foto_bukti: null,
+    foto_kembali: null,
+  },
+  {
+    id: 202,
+    user_id: 3,
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    tanggal: TODAY_ISO,
+    jenis: 'kunjungan_kerja',
+    jam_mulai: '13:30',
+    jam_selesai: '15:30',
+    jam_kembali: '—',
+    tujuan_alasan: 'Presentasi proposal campaign klien B2B',
+    status: 'Berlangsung',
+    foto_bukti: null,
+    foto_kembali: null,
+  },
+];
+
+const DEFAULT_PENGAJUAN = [
+  {
+    id: 301,
+    user_id: 3,
+    email: 'aulia@perusahaan.com',
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    jenis: 'Cuti',
+    tanggal_mulai: '2026-12-10',
+    tanggal_selesai: '2026-12-12',
+    alasan: 'Keperluan acara keluarga di luar kota',
+    dokumen: { name: 'surat-cuti-aulia.pdf', size: '124 KB', type: 'application/pdf', dataUrl: '' },
+    status: 'Menunggu',
+    alasan_penolakan: null,
+    created_at: TODAY_ISO,
+  },
+  {
+    id: 302,
+    user_id: 2,
+    email: 'rizky@perusahaan.com',
+    name: 'Rizky Pratama',
+    divisi: 'Creative Design',
+    jenis: 'Izin',
+    tanggal_mulai: '2026-12-08',
+    tanggal_selesai: '2026-12-08',
+    alasan: 'Izin kontrol kesehatan gigi terjadwal',
+    dokumen: null,
+    status: 'Menunggu',
+    alasan_penolakan: null,
+    created_at: TODAY_ISO,
+  },
+];
+
+const DEFAULT_LAPORAN = [
+  {
+    id: 401,
+    user_id: 1,
+    name: 'Sabrina Kalesya',
+    divisi: 'Developer',
+    tanggal: TODAY_ISO,
+    title: 'Sinkronisasi API Presensi & Jadwal Kerja',
+    description: 'Menyelesaikan endpoint login, profil, jadwal kerja, dan pengajuan pulang WFA.',
+    source: 'Rencana Hari Ini',
+    status: 'Selesai',
+    progress_note: 'Sudah diuji dan berjalan normal.',
+  },
+  {
+    id: 402,
+    user_id: 4,
+    name: 'Nadia Kusuma',
+    divisi: 'Marketing',
+    tanggal: TODAY_ISO,
+    title: 'Penyusunan Strategi Campaign Q1',
+    description: 'Menyusun target leads dan materi pitch dek klien korporasi.',
+    source: 'Rencana Hari Ini',
+    status: 'Dalam Proses',
+    progress_note: 'Menunggu review akhir Direktur Pemasaran.',
+  },
+  {
+    id: 403,
+    user_id: 3,
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    tanggal: TODAY_ISO,
+    title: 'Follow-up Prospek Klien Sektor Retail',
+    description: 'Mengirimkan penawaran kerja sama dan menjadwalkan demo produk.',
+    source: 'Rencana Hari Ini',
+    status: 'Belum Selesai',
+    progress_note: 'Menunggu konfirmasi jadwal presentasi.',
+  },
+];
+
+const DEFAULT_EVALUATIONS = [
+  {
+    id: 501,
+    user_id: 1,
+    email: 'sabrina@perusahaan.com',
+    name: 'Sabrina Kalesya',
+    divisi: 'Developer',
+    periode: 'November 2026',
+    tanggal: '2026-11-30',
+    evaluator: 'Hendra Wijaya (Direktur Utama)',
+    scores: {
+      kedisiplinan: 5,
+      kesesuaian: 5,
+      penyelesaian: 4,
+      inisiatif: 5,
+      laporan: 4,
+    },
+    catatan: 'Konsisten menyelesaikan integrasi sistem absensi dan laporan tepat waktu.',
+    peningkatan: 'Tingkatkan dokumentasi teknis untuk setiap rilis fitur.',
+  },
+  {
+    id: 502,
+    user_id: 3,
+    email: 'aulia@perusahaan.com',
+    name: 'Aulia Rahma',
+    divisi: 'Marketing',
+    periode: 'November 2026',
+    tanggal: '2026-11-30',
+    evaluator: 'Sinta Maharani (Direktur Pemasaran)',
+    scores: {
+      kedisiplinan: 4,
+      kesesuaian: 5,
+      penyelesaian: 4,
+      inisiatif: 5,
+      laporan: 4,
+    },
+    catatan: 'Proaktif melakukan pendekatan ke prospek baru dan menjaga konversi tim Marketing.',
+    peningkatan: 'Perketat kedisiplinan jam datang pagi.',
+  },
+];
+
+const DEFAULT_NOTIFICATIONS = [
+  {
+    id: 1,
+    tipe: 'wfa',
+    judul: 'Pengajuan Pulang WFA Baru',
+    pesan: 'Aulia Rahma mengajukan absen pulang WFA pukul 16:50 WIB.',
+    detail: 'Alasan: Meeting online lanjutan bersama prospek klien sore.',
+    is_read: false,
+    created_at: 'Hari ini · 16:50',
+  },
+  {
+    id: 2,
+    tipe: 'pengajuan',
+    judul: 'Pengajuan Cuti Baru',
+    pesan: 'Aulia Rahma mengajukan cuti tanggal 2026-12-10 s.d. 2026-12-12.',
+    detail: 'Keperluan acara keluarga di luar kota',
+    is_read: false,
+    created_at: 'Hari ini · 08:40',
+  },
+  {
+    id: 3,
+    tipe: 'evaluasi',
+    judul: 'Periode Evaluasi Desember 2026',
+    pesan: 'Pengisian evaluasi bulanan anggota tim dibuka hingga akhir bulan.',
+    detail: '',
+    is_read: true,
+    created_at: 'Kemarin · 09:00',
+  },
+];
+
+const PIMPINAN_MENU = [
+  { id: 'Dashboard', label: 'Dashboard' },
+  { id: 'Data Tim', label: 'Data Tim' },
+  { id: 'Presensi Tim', label: 'Presensi Tim' },
+  { id: 'Persetujuan WFA', label: 'Persetujuan WFA' },
+  { id: 'Pergerakan Harian', label: 'Pergerakan Harian' },
+  { id: 'Pengajuan', label: 'Pengajuan' },
+  { id: 'Monitoring Laporan', label: 'Monitoring Laporan' },
+  { id: 'Evaluasi Tim', label: 'Evaluasi Tim' },
+  { id: 'Pengaturan', label: 'Pengaturan' },
+];
+
+const PIMPINAN_TITLES = {
+  Dashboard: 'Dashboard Pimpinan',
+  'Data Tim': 'Manajemen Data Tim',
+  'Presensi Tim': 'Monitoring Presensi Tim',
+  'Persetujuan WFA': 'Persetujuan Absen Pulang WFA',
+  'Pergerakan Harian': 'Pergerakan Harian Tim',
+  Pengajuan: 'Persetujuan Pengajuan',
+  'Monitoring Laporan': 'Monitoring Laporan Harian',
+  'Evaluasi Tim': 'Evaluasi Kinerja Tim',
+  Pengaturan: 'Pengaturan Jam Kerja & Divisi',
+  Profil: 'Profil Pimpinan',
+};
+
+const PIMPINAN_ICONS = {
+  Dashboard: (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" />
+    </svg>
+  ),
+  'Data Tim': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
+  'Presensi Tim': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="18" rx="3" />
+      <path d="M8 2v4M16 2v4M3 10h18" />
+      <path d="m9 15 2 2 4-4" />
+    </svg>
+  ),
+  'Persetujuan WFA': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 11l3 3L22 4" />
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  ),
+  'Pergerakan Harian': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  ),
+  Pengajuan: (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M16.5 11.5 11 17l-2.5.5.5-2.5 5.5-5.5a1.4 1.4 0 0 1 2 2z" />
+    </svg>
+  ),
+  'Monitoring Laporan': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+    </svg>
+  ),
+  'Evaluasi Tim': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </svg>
+  ),
+  Pengaturan: (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.82 1 1.48 1.05H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  ),
+};
+
+function getInitials(name = 'Pimpinan') {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(part => part[0]?.toUpperCase() || '')
+    .join('');
+}
+
+function generateNextNip(members = [], divisi = '') {
+  const cleanDiv = (divisi || '').trim().toLowerCase();
+  const presetPrefixes = {
+    developer: 'DEV',
+    marketing: 'MKT',
+    'creative design': 'CRE',
+    design: 'CRE',
+    lainnya: 'LAI',
+    pimpinan: 'PIM',
+    finance: 'FIN',
+    hrd: 'HRD',
+  };
+  let prefix = presetPrefixes[cleanDiv];
+  if (!prefix) {
+    const letters = (divisi || '').replace(/[^a-zA-Z]/g, '').toUpperCase();
+    prefix = letters.length >= 2 ? letters.slice(0, 3).padEnd(3, 'X') : 'TIM';
+  }
+
+  const maxSeq = members.reduce((max, item) => {
+    const match = String(item?.nip || '').match(/(\d+)$/);
+    const num = match ? Number(match[1]) : 0;
+    return Number.isFinite(num) && num > max ? num : max;
+  }, members.length);
+
+  const nextSeq = String(maxSeq + 1).padStart(3, '0');
+  const year = new Date().getFullYear();
+  return `${prefix}-${year}-${nextSeq}`;
+}
+
+function statusPillClass(status) {
+  const s = (status || '').toLowerCase();
+  if (s.includes('tepat') || s.includes('setuju') || s.includes('selesai')) return 'pim-pill pim-pill-mint';
+  if (s.includes('terlambat') || s.includes('tolak') || s.includes('belum') || s.includes('lebih awal')) return 'pim-pill pim-pill-pink';
+  if (s.includes('menunggu') || s.includes('proses') || s.includes('berlangsung') || s.includes('lembur')) return 'pim-pill pim-pill-peach';
+  return 'pim-pill pim-pill-lavender';
+}
+
+function PasswordInput({ value, onChange, placeholder, required = false, minLength }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="pim-pw-wrap">
+      <input
+        type={visible ? 'text' : 'password'}
+        className="profile-input"
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        required={required}
+        minLength={minLength}
+      />
+      <button
+        type="button"
+        className="pim-pw-toggle"
+        onClick={() => setVisible(v => !v)}
+        aria-label={visible ? 'Sembunyikan password' : 'Tampilkan password'}
+      >
+        {visible ? (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+            <line x1="1" y1="1" x2="23" y2="23" />
+          </svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        )}
+      </button>
+    </div>
+  );
+}
+
+export default function PimpinanApp({ user, onLogout }) {
+  const [activeMenu, setActiveMenu] = useState('Dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+
+  const [profile, setProfile] = useState(() => ({
+    id: user?.id || 6,
+    name: user?.name || 'Hendra Wijaya',
+    email: user?.email || 'pimpinan@perusahaan.com',
+    username: user?.username || 'pimpinan',
+    role: user?.role || 'Pimpinan',
+    jabatan: user?.jabatan || 'Direktur Utama',
+    divisi: user?.divisi || 'Pimpinan',
+    phone: user?.phone || '081234567890',
+    alamat: user?.alamat || 'Kantor Pusat, Jakarta',
+    nip: user?.nip || 'PIM-2020-001',
+    photo: user?.photo || '',
+  }));
+
+  const viewerRole = profile.role || 'Pimpinan';
+  const isMarketingDirector = viewerRole.toLowerCase() === 'direktur pemasaran';
+  const roleLabelShort = isMarketingDirector ? 'DIREKTUR PEMASARAN' : 'DIREKTUR UTAMA';
+
+  const [toast, setToast] = useState('');
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState(() =>
+    readStorageJson(PIMPINAN_NOTIF_STORAGE_KEY, DEFAULT_NOTIFICATIONS)
+  );
+
+  // Core Pimpinan data states
+  const [dashStats, setDashStats] = useState({
+    total_tim: DEFAULT_TEAM.length,
+    hadir_hari_ini: 4,
+    terlambat_hari_ini: 1,
+    pengajuan_menunggu: 2,
+    wfa_menunggu: 2,
+    pergerakan_aktif: 1,
+  });
+  const [recentLate, setRecentLate] = useState([]);
+  const [activities, setActivities] = useState([]);
+
+  const [divisions, setDivisions] = useState(() => loadCachedDivisions());
+  const [divisionModalOpen, setDivisionModalOpen] = useState(false);
+  const [editingDivision, setEditingDivision] = useState(null);
+  const [divisionForm, setDivisionForm] = useState({ name: '', positionsText: '' });
+  const [divisionFormError, setDivisionFormError] = useState('');
+  const [divisionToDelete, setDivisionToDelete] = useState(null);
+
+  const [teamList, setTeamList] = useState(() => readStorageJson(TEAM_STORAGE_KEY, DEFAULT_TEAM));
+  const [teamSearch, setTeamSearch] = useState('');
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState(null);
+  const [memberForm, setMemberForm] = useState({
+    name: '',
+    username: '',
+    email: '',
+    jabatan: '',
+    divisi: '',
+    phone: '',
+    nip: '',
+    alamat: '',
+    password: '',
+    password_confirmation: '',
+  });
+  const [memberFormError, setMemberFormError] = useState('');
+  const [nipManuallyEdited, setNipManuallyEdited] = useState(false);
+  const [memberToDelete, setMemberToDelete] = useState(null);
+  const [detailModal, setDetailModal] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
+
+  const [presensiList, setPresensiList] = useState(DEFAULT_PRESENSI);
+  const [presensiFilter, setPresensiFilter] = useState('Semua');
+  const [presensiSearch, setPresensiSearch] = useState('');
+
+  const [wfaRequests, setWfaRequests] = useState(() => {
+    const cached = readStorageJson(WFA_REQUESTS_KEY, null);
+    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_WFA_REQUESTS;
+  });
+  const [wfaFilter, setWfaFilter] = useState('Semua');
+  const [rejectWfaTarget, setRejectWfaTarget] = useState(null);
+  const [rejectWfaReason, setRejectWfaReason] = useState('');
+  const [rejectWfaError, setRejectWfaError] = useState('');
+
+  const [pergerakanList, setPergerakanList] = useState(DEFAULT_PERGERAKAN);
+  const [pergerakanFilter, setPergerakanFilter] = useState('Semua');
+
+  const [pengajuanList, setPengajuanList] = useState(DEFAULT_PENGAJUAN);
+  const [pengajuanFilter, setPengajuanFilter] = useState('Semua');
+  const [rejectModalTarget, setRejectModalTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState('');
+
+  const [laporanList, setLaporanList] = useState(DEFAULT_LAPORAN);
+  const [laporanDate, setLaporanDate] = useState('');
+  const [laporanMemberFilter, setLaporanMemberFilter] = useState('Semua');
+
+  const [evaluations, setEvaluations] = useState(() => readStorageJson(EVAL_STORAGE_KEY, DEFAULT_EVALUATIONS));
+  const [evalForm, setEvalForm] = useState({
+    user_id: String(DEFAULT_TEAM[0].id),
+    periode: 'Desember 2026',
+    kedisiplinan: 5,
+    kesesuaian: 4,
+    penyelesaian: 4,
+    inisiatif: 4,
+    laporan: 5,
+    catatan: '',
+    peningkatan: '',
+  });
+
+  const [settings, setSettings] = useState(() => loadCachedSettings());
+  const [previewMedia, setPreviewMedia] = useState(null);
+
+  const notifyToast = useCallback((msg) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast(current => (current === msg ? '' : current));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [
+          dashRes,
+          teamRes,
+          presRes,
+          wfaRes,
+          mvRes,
+          pgjRes,
+          lapRes,
+          evalRes,
+          divRes,
+          setRes,
+          notifRes,
+        ] = await Promise.allSettled([
+          fetchPimpinanDashboardApi(viewerRole),
+          fetchTeamApi('', viewerRole),
+          fetchPimpinanPresensiApi(viewerRole),
+          fetchWfaRequestsApi(viewerRole),
+          fetchPimpinanPergerakanApi(viewerRole),
+          fetchPimpinanPengajuanApi(viewerRole),
+          fetchPimpinanLaporanApi('', viewerRole),
+          fetchPimpinanEvaluasiApi(viewerRole),
+          fetchDivisionsApi(),
+          fetchSettingsApi(),
+          fetchNotificationsApi(viewerRole),
+        ]);
+
+        if (!active) return;
+
+        if (dashRes.status === 'fulfilled' && dashRes.value?.stats) {
+          setDashStats(dashRes.value.stats);
+          setRecentLate(dashRes.value.recent_late || []);
+          setActivities(dashRes.value.activities || []);
+        }
+        if (teamRes.status === 'fulfilled' && Array.isArray(teamRes.value?.members)) {
+          setTeamList(teamRes.value.members);
+          if (!isMarketingDirector) {
+            writeStorageJson(TEAM_STORAGE_KEY, teamRes.value.members);
+          }
+        }
+        if (presRes.status === 'fulfilled' && Array.isArray(presRes.value?.records)) {
+          setPresensiList(presRes.value.records);
+        }
+        if (wfaRes.status === 'fulfilled' && Array.isArray(wfaRes.value?.requests)) {
+          setWfaRequests(wfaRes.value.requests);
+          if (!isMarketingDirector) {
+            writeStorageJson(WFA_REQUESTS_KEY, wfaRes.value.requests);
+          }
+        }
+        if (mvRes.status === 'fulfilled' && Array.isArray(mvRes.value?.movements)) {
+          setPergerakanList(mvRes.value.movements);
+        }
+        if (pgjRes.status === 'fulfilled' && Array.isArray(pgjRes.value?.requests)) {
+          setPengajuanList(pgjRes.value.requests);
+        }
+        if (lapRes.status === 'fulfilled' && Array.isArray(lapRes.value?.reports)) {
+          setLaporanList(lapRes.value.reports);
+        }
+        if (evalRes.status === 'fulfilled' && Array.isArray(evalRes.value?.evaluations)) {
+          setEvaluations(evalRes.value.evaluations);
+          if (!isMarketingDirector) {
+            writeStorageJson(EVAL_STORAGE_KEY, evalRes.value.evaluations);
+          }
+        }
+        if (divRes.status === 'fulfilled' && Array.isArray(divRes.value?.divisions) && divRes.value.divisions.length > 0) {
+          setDivisions(divRes.value.divisions);
+          saveCachedDivisions(divRes.value.divisions);
+        }
+        if (setRes.status === 'fulfilled' && setRes.value?.settings) {
+          const next = { ...DEFAULT_SETTINGS, ...setRes.value.settings };
+          setSettings(next);
+          saveCachedSettings(next);
+        }
+        if (notifRes.status === 'fulfilled' && Array.isArray(notifRes.value?.notifications)) {
+          setNotifications(notifRes.value.notifications);
+          writeStorageJson(PIMPINAN_NOTIF_STORAGE_KEY, notifRes.value.notifications);
+        }
+      } catch {
+        // Offline fallback uses state initialized from defaults / localStorage
+      }
+    };
+
+    load();
+    const syncWfa = () => {
+      const localWfa = readStorageJson(WFA_REQUESTS_KEY, null);
+      if (Array.isArray(localWfa)) setWfaRequests(localWfa);
+    };
+    window.addEventListener('sihadir_wfa_updated', syncWfa);
+    return () => {
+      active = false;
+      window.removeEventListener('sihadir_wfa_updated', syncWfa);
+    };
+  }, [isMarketingDirector, viewerRole]);
+
+  // Scoped datasets so Direktur Pemasaran and Direktur Utama have distinct role & data
+  const scopedTeam = useMemo(
+    () => (isMarketingDirector ? teamList.filter(isMarketingScopeMember) : teamList),
+    [isMarketingDirector, teamList]
+  );
+
+  const scopedPresensi = useMemo(
+    () => (isMarketingDirector ? presensiList.filter(isMarketingScopeMember) : presensiList),
+    [isMarketingDirector, presensiList]
+  );
+
+  const scopedWfaRequests = useMemo(
+    () => (isMarketingDirector ? wfaRequests.filter(isMarketingScopeMember) : wfaRequests),
+    [isMarketingDirector, wfaRequests]
+  );
+
+  const scopedPergerakan = useMemo(
+    () => (isMarketingDirector ? pergerakanList.filter(isMarketingScopeMember) : pergerakanList),
+    [isMarketingDirector, pergerakanList]
+  );
+
+  const scopedPengajuan = useMemo(
+    () => (isMarketingDirector ? pengajuanList.filter(isMarketingScopeMember) : pengajuanList),
+    [isMarketingDirector, pengajuanList]
+  );
+
+  const scopedLaporan = useMemo(
+    () => (isMarketingDirector ? laporanList.filter(isMarketingScopeMember) : laporanList),
+    [isMarketingDirector, laporanList]
+  );
+
+  const scopedEvaluations = useMemo(
+    () => (isMarketingDirector ? evaluations.filter(isMarketingScopeMember) : evaluations),
+    [isMarketingDirector, evaluations]
+  );
+
+  const derivedStats = useMemo(() => {
+    const waitingCount = scopedPengajuan.filter(p => p.status === 'Menunggu').length;
+    const waitingWfaCount = scopedWfaRequests.filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
+    const activeMvCount = scopedPergerakan.filter(m => m.status === 'Berlangsung' || m.status === 'Di Luar Kantor').length;
+    return {
+      total_tim: scopedTeam.length || dashStats.total_tim,
+      hadir_hari_ini: scopedPresensi.filter(p => p.tanggal === TODAY_ISO).length || dashStats.hadir_hari_ini,
+      terlambat_hari_ini: scopedPresensi.filter(p => p.tanggal === TODAY_ISO && p.status === 'Terlambat').length,
+      pengajuan_menunggu: waitingCount,
+      wfa_menunggu: waitingWfaCount,
+      pergerakan_aktif: activeMvCount,
+    };
+  }, [dashStats.hadir_hari_ini, dashStats.total_tim, scopedPengajuan, scopedPergerakan, scopedPresensi, scopedTeam.length, scopedWfaRequests]);
+
+  const displayedLate = useMemo(() => {
+    if (recentLate.length > 0 && !isMarketingDirector) return recentLate;
+    return scopedPresensi
+      .filter(r => r.status === 'Terlambat')
+      .slice(0, 5)
+      .map(r => ({
+        id: r.id,
+        name: r.name,
+        divisi: r.divisi,
+        tanggal: r.tanggal,
+        masuk: r.masuk,
+        tipe: r.tipe,
+        alasan: r.keterlambatan_alasan || 'Tidak ada keterangan',
+      }));
+  }, [isMarketingDirector, recentLate, scopedPresensi]);
+
+  const displayedActivities = useMemo(() => {
+    if (activities.length > 0 && !isMarketingDirector) return activities;
+    return [
+      ...scopedPresensi.slice(0, 3).map(r => ({
+        tone: r.status === 'Terlambat' ? 'peach' : 'mint',
+        text: `${r.name} absen masuk (${r.tipe}) pukul ${r.masuk} WIB`,
+        time: `${r.tanggal} · ${r.status}`,
+      })),
+      ...scopedWfaRequests.slice(0, 2).map(w => ({
+        tone: 'lavender',
+        text: `${w.name} mengajukan pulang WFA pukul ${w.wfa_jam_request} WIB`,
+        time: `${w.tanggal} · ${w.wfa_status}`,
+      })),
+    ];
+  }, [activities, isMarketingDirector, scopedPresensi, scopedWfaRequests]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter(n => !n.is_read).length,
+    [notifications]
+  );
+
+  const initials = getInitials(profile.name);
+  const [dateStr] = useState(() =>
+    new Date().toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+  );
+
+  const selectMenu = (id) => {
+    setActiveMenu(id);
+    setSidebarOpen(false);
+    setNotifOpen(false);
+  };
+
+  /* ================= HANDLERS: NOTIFIKASI ================= */
+  const handleMarkAllRead = async () => {
+    const updated = notifications.map(n => ({ ...n, is_read: true }));
+    setNotifications(updated);
+    writeStorageJson(PIMPINAN_NOTIF_STORAGE_KEY, updated);
+    try {
+      await readAllNotificationsApi(viewerRole);
+    } catch {
+      // ignore offline
+    }
+    notifyToast('Semua notifikasi ditandai sudah dibaca.');
+  };
+
+  /* ================= HANDLERS: DIVISI & JABATAN DINAMIS ================= */
+  const getPositionsForDivision = useCallback((divisionName) => {
+    const found = divisions.find(d => d.name.toLowerCase() === String(divisionName || '').toLowerCase());
+    return Array.isArray(found?.positions) && found.positions.length > 0 ? found.positions : ['Anggota'];
+  }, [divisions]);
+
+  const openAddDivision = () => {
+    setEditingDivision(null);
+    setDivisionForm({ name: '', positionsText: 'Leader, Anggota' });
+    setDivisionFormError('');
+    setDivisionModalOpen(true);
+  };
+
+  const openEditDivision = (div) => {
+    setEditingDivision(div);
+    setDivisionForm({
+      name: div.name,
+      positionsText: Array.isArray(div.positions) ? div.positions.join(', ') : '',
+    });
+    setDivisionFormError('');
+    setDivisionModalOpen(true);
+  };
+
+  const handleSaveDivision = async (e) => {
+    e.preventDefault();
+    setDivisionFormError('');
+    const name = divisionForm.name.trim();
+    const positions = Array.from(
+      new Set(
+        divisionForm.positionsText
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (!name) {
+      setDivisionFormError('Nama divisi wajib diisi.');
+      return;
+    }
+    if (positions.length === 0) {
+      setDivisionFormError('Masukkan minimal 1 jabatan (pisahkan dengan koma).');
+      return;
+    }
+
+    const payload = {
+      name,
+      positions,
+      is_leadership: name.toLowerCase() === 'pimpinan',
+    };
+
+    try {
+      if (editingDivision) {
+        const res = await updateDivisionApi(editingDivision.id, payload);
+        const updated = res.division || { ...editingDivision, ...payload };
+        const nextList = divisions.map(d => (d.id === editingDivision.id ? updated : d));
+        setDivisions(nextList);
+        saveCachedDivisions(nextList);
+        notifyToast(`Divisi ${updated.name} berhasil diperbarui.`);
+      } else {
+        const res = await createDivisionApi(payload);
+        const created = res.division || { id: Date.now(), ...payload };
+        const nextList = [...divisions, created];
+        setDivisions(nextList);
+        saveCachedDivisions(nextList);
+        notifyToast(`Divisi ${created.name} berhasil ditambahkan.`);
+      }
+      setDivisionModalOpen(false);
+    } catch (err) {
+      if (err instanceof TypeError) {
+        if (editingDivision) {
+          const updated = { ...editingDivision, ...payload };
+          const nextList = divisions.map(d => (d.id === editingDivision.id ? updated : d));
+          setDivisions(nextList);
+          saveCachedDivisions(nextList);
+          notifyToast(`Divisi ${updated.name} diperbarui (mode lokal).`);
+        } else {
+          const created = { id: Date.now(), ...payload };
+          const nextList = [...divisions, created];
+          setDivisions(nextList);
+          saveCachedDivisions(nextList);
+          notifyToast(`Divisi ${created.name} ditambahkan (mode lokal).`);
+        }
+        setDivisionModalOpen(false);
+      } else {
+        setDivisionFormError(err.message || 'Gagal menyimpan divisi.');
+      }
+    }
+  };
+
+  const handleConfirmDeleteDivision = async () => {
+    if (!divisionToDelete) return;
+    const targetId = divisionToDelete.id;
+    try {
+      await deleteDivisionApi(targetId);
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menghapus divisi.');
+        setDivisionToDelete(null);
+        return;
+      }
+    }
+    const nextList = divisions.filter(d => d.id !== targetId);
+    const finalList = nextList.length > 0 ? nextList : DEFAULT_DIVISIONS;
+    setDivisions(finalList);
+    saveCachedDivisions(finalList);
+    setDivisionToDelete(null);
+    notifyToast('Divisi berhasil dihapus.');
+  };
+
+  /* ================= HANDLERS: DATA TIM ================= */
+  const selectableDivisions = useMemo(
+    () => (divisions.length > 0 ? divisions : DEFAULT_DIVISIONS),
+    [divisions]
+  );
+
+  const openAddMember = () => {
+    const defaultDiv = isMarketingDirector
+      ? (selectableDivisions.find(d => d.name.toLowerCase().includes('marketing'))?.name || 'Marketing')
+      : (selectableDivisions[0]?.name || 'Developer');
+    const defaultPos = getPositionsForDivision(defaultDiv)[0] || 'Anggota';
+
+    setEditingMember(null);
+    setMemberFormError('');
+    setNipManuallyEdited(false);
+    setMemberForm({
+      name: '',
+      username: '',
+      email: '',
+      jabatan: defaultPos,
+      divisi: defaultDiv,
+      phone: '',
+      nip: generateNextNip(teamList, defaultDiv),
+      alamat: '',
+      password: '',
+      password_confirmation: '',
+    });
+    setMemberModalOpen(true);
+  };
+
+  const openEditMember = (member) => {
+    setEditingMember(member);
+    setMemberFormError('');
+    setNipManuallyEdited(true);
+    setMemberForm({
+      name: member.name || '',
+      username: member.username || '',
+      email: member.email || '',
+      jabatan: member.jabatan || '',
+      divisi: member.divisi || '',
+      phone: member.phone || '',
+      nip: member.nip || generateNextNip(teamList, member.divisi || ''),
+      alamat: member.alamat || '',
+      password: '',
+      password_confirmation: '',
+    });
+    setMemberModalOpen(true);
+  };
+
+  const handleSaveMember = async (e) => {
+    e.preventDefault();
+    setMemberFormError('');
+
+    if (
+      !memberForm.name.trim() ||
+      !memberForm.username.trim() ||
+      !memberForm.email.trim() ||
+      !memberForm.divisi.trim() ||
+      !memberForm.jabatan.trim()
+    ) {
+      setMemberFormError('Nama, username, email, divisi, dan jabatan wajib diisi.');
+      return;
+    }
+
+    if (!editingMember) {
+      if (memberForm.password.length < 6) {
+        setMemberFormError('Password awal minimal 6 karakter.');
+        return;
+      }
+      if (memberForm.password !== memberForm.password_confirmation) {
+        setMemberFormError('Konfirmasi password awal tidak cocok.');
+        return;
+      }
+    }
+
+    const payload = {
+      name: memberForm.name.trim(),
+      username: memberForm.username.trim(),
+      email: memberForm.email.trim(),
+      divisi: memberForm.divisi.trim(),
+      jabatan: memberForm.jabatan.trim(),
+      phone: memberForm.phone.trim(),
+      nip: memberForm.nip.trim(),
+      alamat: memberForm.alamat.trim(),
+      ...(!editingMember ? { password: memberForm.password } : {}),
+    };
+
+    try {
+      if (editingMember) {
+        const res = await updateTeamApi(editingMember.id, payload);
+        const updatedMember = res.member || { ...editingMember, ...payload };
+        const nextList = teamList.map(m => (m.id === editingMember.id ? updatedMember : m));
+        setTeamList(nextList);
+        writeStorageJson(TEAM_STORAGE_KEY, nextList);
+        notifyToast('Data anggota tim berhasil diperbarui.');
+      } else {
+        const res = await createTeamApi(payload);
+        const created = res.member || { id: Date.now(), role: 'Tim', ...payload };
+        const storedRecord = { ...created, password: memberForm.password };
+        const nextList = [...teamList, storedRecord];
+        setTeamList(nextList);
+        writeStorageJson(TEAM_STORAGE_KEY, nextList);
+        if (memberForm.password && created.email) {
+          const pwMap = readStorageJson('sihadir_account_passwords_v1', {});
+          pwMap[created.email.toLowerCase()] = memberForm.password;
+          writeStorageJson('sihadir_account_passwords_v1', pwMap);
+        }
+        notifyToast('Anggota tim baru berhasil ditambahkan.');
+      }
+      setMemberModalOpen(false);
+    } catch (err) {
+      if (err instanceof TypeError) {
+        if (editingMember) {
+          const updatedMember = { ...editingMember, ...payload };
+          const nextList = teamList.map(m => (m.id === editingMember.id ? updatedMember : m));
+          setTeamList(nextList);
+          writeStorageJson(TEAM_STORAGE_KEY, nextList);
+          notifyToast('Data anggota tim diperbarui (mode lokal).');
+        } else {
+          const created = {
+            id: Date.now(),
+            role: 'Tim',
+            ...payload,
+          };
+          const nextList = [...teamList, created];
+          setTeamList(nextList);
+          writeStorageJson(TEAM_STORAGE_KEY, nextList);
+          if (memberForm.password && created.email) {
+            const pwMap = readStorageJson('sihadir_account_passwords_v1', {});
+            pwMap[created.email.toLowerCase()] = memberForm.password;
+            writeStorageJson('sihadir_account_passwords_v1', pwMap);
+          }
+          notifyToast('Anggota tim ditambahkan (mode lokal).');
+        }
+        setMemberModalOpen(false);
+      } else {
+        setMemberFormError(err.message || 'Gagal menyimpan data tim.');
+      }
+    }
+  };
+
+  const handleConfirmDeleteMember = async () => {
+    if (!memberToDelete) return;
+    const targetId = memberToDelete.id;
+    try {
+      await deleteTeamApi(targetId);
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menghapus anggota tim.');
+        setMemberToDelete(null);
+        return;
+      }
+    }
+    const nextList = teamList.filter(m => m.id !== targetId);
+    setTeamList(nextList);
+    writeStorageJson(TEAM_STORAGE_KEY, nextList);
+    setMemberToDelete(null);
+    notifyToast('Anggota tim berhasil dihapus.');
+  };
+
+  /* ================= HANDLERS: PERSETUJUAN WFA PULANG ================= */
+  const handleApproveWfa = async (reqItem) => {
+    const schedule = getScheduleForDate(reqItem, reqItem.tanggal, settings);
+    const jamPulang = reqItem.wfa_jam_request && reqItem.wfa_jam_request !== '—'
+      ? reqItem.wfa_jam_request
+      : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const statusPulang = evaluateClockOutStatus(jamPulang, schedule);
+
+    try {
+      await decideWfaRequestApi(reqItem.id, {
+        status: 'WFA Disetujui',
+        catatan_penolakan: null,
+        approved_by: `${profile.name} (${profile.jabatan})`,
+      });
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menyetujui pengajuan pulang WFA.');
+        return;
+      }
+    }
+
+    const nextWfa = wfaRequests.map(w =>
+      w.id === reqItem.id
+        ? {
+            ...w,
+            wfa_status: 'WFA Disetujui',
+            wfa_catatan_penolakan: null,
+            keluar: jamPulang,
+            status_pulang: statusPulang,
+          }
+        : w
+    );
+    setWfaRequests(nextWfa);
+    writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
+    window.dispatchEvent(new Event('sihadir_wfa_updated'));
+
+    setPresensiList(prev =>
+      prev.map(p =>
+        p.id === reqItem.id
+          ? { ...p, wfa_status: 'WFA Disetujui', keluar: jamPulang, status_pulang: statusPulang }
+          : p
+      )
+    );
+
+    pushLocalTimNotification({
+      user_id: reqItem.user_id,
+      email: reqItem.email,
+      tipe: 'wfa',
+      judul: 'Absen Pulang WFA Disetujui',
+      pesan: `Pengajuan pulang WFA tanggal ${reqItem.tanggal} pukul ${jamPulang} WIB disetujui (${statusPulang}).`,
+      detail: `Disetujui oleh ${profile.name} (${profile.jabatan}). Alasan WFA: ${reqItem.wfa_alasan}`,
+      target_link: 'Absensi',
+    });
+
+    notifyToast(`Pulang WFA milik ${reqItem.name} disetujui.`);
+  };
+
+  const openRejectWfaModal = (reqItem) => {
+    setRejectWfaTarget(reqItem);
+    setRejectWfaReason('');
+    setRejectWfaError('');
+  };
+
+  const handleSubmitWfaReject = async (e) => {
+    e.preventDefault();
+    if (!rejectWfaTarget) return;
+    const reason = rejectWfaReason.trim();
+    if (!reason) {
+      setRejectWfaError('Catatan penolakan wajib diisi sebelum menolak pengajuan WFA.');
+      return;
+    }
+
+    try {
+      await decideWfaRequestApi(rejectWfaTarget.id, {
+        status: 'WFA Ditolak',
+        catatan_penolakan: reason,
+        approved_by: `${profile.name} (${profile.jabatan})`,
+      });
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        setRejectWfaError(err.message || 'Gagal menolak pengajuan pulang WFA.');
+        return;
+      }
+    }
+
+    const nextWfa = wfaRequests.map(w =>
+      w.id === rejectWfaTarget.id
+        ? {
+            ...w,
+            wfa_status: 'WFA Ditolak',
+            wfa_catatan_penolakan: reason,
+            keluar: '—',
+            status_pulang: null,
+          }
+        : w
+    );
+    setWfaRequests(nextWfa);
+    writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
+    window.dispatchEvent(new Event('sihadir_wfa_updated'));
+
+    setPresensiList(prev =>
+      prev.map(p =>
+        p.id === rejectWfaTarget.id
+          ? { ...p, wfa_status: 'WFA Ditolak', wfa_catatan_penolakan: reason, keluar: '—' }
+          : p
+      )
+    );
+
+    pushLocalTimNotification({
+      user_id: rejectWfaTarget.user_id,
+      email: rejectWfaTarget.email,
+      tipe: 'wfa',
+      judul: 'Absen Pulang WFA Ditolak',
+      pesan: `Pengajuan pulang WFA tanggal ${rejectWfaTarget.tanggal} ditolak. Anda wajib melakukan absen pulang WFO.`,
+      detail: `Catatan penolakan (${profile.name} · ${profile.jabatan}): ${reason}`,
+      target_link: 'Absensi',
+    });
+
+    notifyToast(`Pulang WFA milik ${rejectWfaTarget.name} ditolak.`);
+    setRejectWfaTarget(null);
+    setRejectWfaReason('');
+  };
+
+  /* ================= HANDLERS: PENGAJUAN ================= */
+  const handleApprovePengajuan = async (item) => {
+    try {
+      await decidePengajuanApi(item.id, { status: 'Disetujui', alasan_penolakan: null });
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menyetujui pengajuan.');
+        return;
+      }
+    }
+    setPengajuanList(prev =>
+      prev.map(p => (p.id === item.id ? { ...p, status: 'Disetujui', alasan_penolakan: null } : p))
+    );
+    pushLocalTimNotification({
+      user_id: item.user_id,
+      email: item.email,
+      tipe: 'pengajuan',
+      judul: `Pengajuan ${item.jenis} Disetujui`,
+      pesan: `Pengajuan ${item.jenis} (${item.tanggal_mulai} s.d. ${item.tanggal_selesai}) telah disetujui oleh ${profile.jabatan}.`,
+      detail: `Alasan pengajuan: ${item.alasan}`,
+      target_link: 'Pengajuan',
+    });
+    notifyToast(`Pengajuan ${item.jenis} milik ${item.name} disetujui.`);
+  };
+
+  const openRejectModal = (item) => {
+    setRejectModalTarget(item);
+    setRejectReason('');
+    setRejectError('');
+  };
+
+  const handleSubmitReject = async (e) => {
+    e.preventDefault();
+    if (!rejectModalTarget) return;
+    const reason = rejectReason.trim();
+    if (!reason) {
+      setRejectError('Alasan penolakan wajib diisi sebelum menolak pengajuan.');
+      return;
+    }
+
+    try {
+      await decidePengajuanApi(rejectModalTarget.id, {
+        status: 'Ditolak',
+        alasan_penolakan: reason,
+      });
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        setRejectError(err.message || 'Gagal menolak pengajuan.');
+        return;
+      }
+    }
+
+    setPengajuanList(prev =>
+      prev.map(p =>
+        p.id === rejectModalTarget.id ? { ...p, status: 'Ditolak', alasan_penolakan: reason } : p
+      )
+    );
+    pushLocalTimNotification({
+      user_id: rejectModalTarget.user_id,
+      email: rejectModalTarget.email,
+      tipe: 'pengajuan',
+      judul: `Pengajuan ${rejectModalTarget.jenis} Ditolak`,
+      pesan: `Pengajuan ${rejectModalTarget.jenis} (${rejectModalTarget.tanggal_mulai} s.d. ${rejectModalTarget.tanggal_selesai}) ditolak oleh ${profile.jabatan}.`,
+      detail: `Alasan penolakan: ${reason}`,
+      target_link: 'Pengajuan',
+    });
+    notifyToast(`Pengajuan ${rejectModalTarget.jenis} milik ${rejectModalTarget.name} ditolak.`);
+    setRejectModalTarget(null);
+    setRejectReason('');
+  };
+
+  /* ================= HANDLERS: EVALUASI TIM ================= */
+  const handleSubmitEvaluation = async (e) => {
+    e.preventDefault();
+    if (!evalForm.catatan.trim()) {
+      notifyToast('Catatan evaluasi wajib diisi.');
+      return;
+    }
+    const targetMember = scopedTeam.find(m => String(m.id) === String(evalForm.user_id)) || scopedTeam[0] || teamList[0];
+    const payload = {
+      user_id: Number(targetMember?.id || evalForm.user_id),
+      periode: evalForm.periode.trim() || settings.periode_evaluasi,
+      kedisiplinan: Number(evalForm.kedisiplinan),
+      kesesuaian: Number(evalForm.kesesuaian),
+      penyelesaian: Number(evalForm.penyelesaian),
+      inisiatif: Number(evalForm.inisiatif),
+      laporan: Number(evalForm.laporan),
+      catatan: evalForm.catatan.trim(),
+      peningkatan: evalForm.peningkatan.trim(),
+      evaluator_name: `${profile.name} (${profile.jabatan})`,
+    };
+
+    const avgVal = (
+      (payload.kedisiplinan + payload.kesesuaian + payload.penyelesaian + payload.inisiatif + payload.laporan) / 5
+    ).toFixed(1);
+
+    let savedEval = {
+      id: Date.now(),
+      user_id: payload.user_id,
+      name: targetMember?.name || 'Anggota Tim',
+      email: targetMember?.email || '',
+      divisi: targetMember?.divisi || '—',
+      periode: payload.periode,
+      tanggal: TODAY_ISO,
+      evaluator: payload.evaluator_name,
+      scores: {
+        kedisiplinan: payload.kedisiplinan,
+        kesesuaian: payload.kesesuaian,
+        penyelesaian: payload.penyelesaian,
+        inisiatif: payload.inisiatif,
+        laporan: payload.laporan,
+      },
+      catatan: payload.catatan,
+      peningkatan: payload.peningkatan,
+    };
+
+    try {
+      const res = await storeEvaluasiApi(payload);
+      if (res.evaluation) {
+        savedEval = { ...res.evaluation, email: targetMember?.email || '' };
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menyimpan evaluasi.');
+        return;
+      }
+    }
+
+    const nextEvals = [savedEval, ...evaluations];
+    setEvaluations(nextEvals);
+    writeStorageJson(EVAL_STORAGE_KEY, nextEvals);
+
+    pushLocalTimNotification({
+      user_id: savedEval.user_id,
+      email: savedEval.email,
+      tipe: 'evaluasi',
+      judul: `Evaluasi Kinerja ${savedEval.periode}`,
+      pesan: `${profile.name} (${profile.jabatan}) memberikan penilaian baru (rata-rata ${avgVal}/5).`,
+      detail: `${savedEval.catatan}${savedEval.peningkatan ? ` · Fokus peningkatan: ${savedEval.peningkatan}` : ''}`,
+      target_link: 'Evaluasi',
+    });
+
+    setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+    notifyToast(`Evaluasi untuk ${savedEval.name} berhasil dikirim.`);
+  };
+
+  /* ================= HANDLERS: PENGATURAN ================= */
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    const payload = {
+      jam_masuk: settings.tim_weekday_masuk,
+      jam_pulang: settings.tim_weekday_pulang,
+      tim_weekday_masuk: settings.tim_weekday_masuk,
+      tim_weekday_pulang: settings.tim_weekday_pulang,
+      tim_saturday_masuk: settings.tim_saturday_masuk,
+      tim_saturday_pulang: settings.tim_saturday_pulang,
+      pkl_weekday_masuk: settings.pkl_weekday_masuk,
+      pkl_weekday_pulang: settings.pkl_weekday_pulang,
+      pkl_saturday_masuk: settings.pkl_saturday_masuk,
+      pkl_saturday_pulang: settings.pkl_saturday_pulang,
+      batas_telat_menit: Number(settings.batas_telat_menit),
+      batas_lembur_menit: Number(settings.batas_lembur_menit),
+      kuota_cuti_tahunan: Number(settings.kuota_cuti_tahunan),
+      nama_kantor: settings.nama_kantor,
+      latitude: Number(settings.latitude),
+      longitude: Number(settings.longitude),
+      radius_meter: Number(settings.radius_meter),
+      periode_evaluasi: settings.periode_evaluasi,
+    };
+
+    try {
+      const res = await updateSettingsApi(payload);
+      if (res.settings) {
+        const merged = { ...DEFAULT_SETTINGS, ...res.settings };
+        setSettings(merged);
+        saveCachedSettings(merged);
+      }
+      notifyToast('Pengaturan jam kerja dan sistem berhasil disimpan.');
+    } catch (err) {
+      if (err instanceof TypeError) {
+        saveCachedSettings(payload);
+        notifyToast('Pengaturan jam kerja disimpan di perangkat (mode offline).');
+      } else {
+        notifyToast(err.message || 'Gagal menyimpan pengaturan.');
+      }
+    }
+  };
+
+  /* ================= FILTERED VIEWS ================= */
+  const filteredTeam = useMemo(() => {
+    const q = teamSearch.trim().toLowerCase();
+    if (!q) return scopedTeam;
+    return scopedTeam.filter(m =>
+      [m.name, m.email, m.divisi, m.jabatan, m.nip]
+        .filter(Boolean)
+        .some(val => val.toLowerCase().includes(q))
+    );
+  }, [scopedTeam, teamSearch]);
+
+  const filteredPresensi = useMemo(() => {
+    const q = presensiSearch.trim().toLowerCase();
+    return scopedPresensi.filter(r => {
+      if (presensiFilter === 'WFO' && r.tipe !== 'WFO') return false;
+      if (presensiFilter === 'WFA' && r.tipe !== 'WFA') return false;
+      if (presensiFilter === 'Terlambat' && r.status !== 'Terlambat') return false;
+      if (q && !`${r.name} ${r.divisi} ${r.lokasi}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [presensiFilter, presensiSearch, scopedPresensi]);
+
+  const filteredWfaRequests = useMemo(() => {
+    if (wfaFilter === 'Semua') return scopedWfaRequests;
+    return scopedWfaRequests.filter(w => w.wfa_status === wfaFilter);
+  }, [scopedWfaRequests, wfaFilter]);
+
+  const filteredPergerakan = useMemo(() => {
+    if (pergerakanFilter === 'Semua') return scopedPergerakan;
+    return scopedPergerakan.filter(m => m.jenis === pergerakanFilter);
+  }, [pergerakanFilter, scopedPergerakan]);
+
+  const filteredPengajuan = useMemo(() => {
+    if (pengajuanFilter === 'Semua') return scopedPengajuan;
+    return scopedPengajuan.filter(p => p.status === pengajuanFilter);
+  }, [pengajuanFilter, scopedPengajuan]);
+
+  const filteredLaporan = useMemo(() => {
+    return scopedLaporan.filter(l => {
+      if (laporanDate && l.tanggal !== laporanDate) return false;
+      if (laporanMemberFilter !== 'Semua' && String(l.user_id) !== String(laporanMemberFilter)) return false;
+      return true;
+    });
+  }, [laporanDate, laporanMemberFilter, scopedLaporan]);
+
+  const laporanSummary = useMemo(() => ({
+    total: filteredLaporan.length,
+    selesai: filteredLaporan.filter(l => l.status === 'Selesai').length,
+    proses: filteredLaporan.filter(l => l.status === 'Dalam Proses').length,
+    belum: filteredLaporan.filter(l => l.status === 'Belum Selesai').length,
+  }), [filteredLaporan]);
+
+  const evalPreviewAvg = useMemo(() => {
+    const vals = INDICATORS.map(ind => Number(evalForm[ind.key]) || 0);
+    return (vals.reduce((sum, n) => sum + n, 0) / INDICATORS.length).toFixed(1);
+  }, [evalForm]);
+
+  const activeEvalMemberId = useMemo(() => {
+    if (scopedTeam.some(m => String(m.id) === String(evalForm.user_id))) {
+      return evalForm.user_id;
+    }
+    return String(scopedTeam[0]?.id || evalForm.user_id);
+  }, [evalForm.user_id, scopedTeam]);
+
+  return (
+    <div className="app-layout">
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* SIDEBAR PIMPINAN / DIREKTUR */}
+      <aside className={`sidebar pim-sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="sidebar-topbar">
+          <div className="sidebar-logo-wrap" title="PT Init Solusi Digital">
+            <img src={logoInit} alt="Inovasi Nasional" className="sidebar-logo-img" />
+          </div>
+          <span className="pim-role-chip">{roleLabelShort}</span>
+        </div>
+
+        <div
+          className="sidebar-profile"
+          onClick={() => selectMenu('Profil')}
+          role="button"
+          tabIndex={0}
+          title="Profil Pimpinan"
+          onKeyDown={e => {
+            if (e.key === 'Enter') selectMenu('Profil');
+          }}
+        >
+          <div className="sidebar-avatar">
+            {profile.photo ? <img src={profile.photo} alt={profile.name} /> : initials}
+          </div>
+          <div className="sidebar-name-row">
+            <span className="name">{profile.name.toUpperCase()}</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </div>
+          <div className="sidebar-email">{profile.email}</div>
+        </div>
+
+        <nav className="sidebar-nav">
+          {PIMPINAN_MENU.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className={`sidebar-item ${activeMenu === item.id ? 'active' : ''}`}
+              onClick={() => selectMenu(item.id)}
+            >
+              <span className="icon">{PIMPINAN_ICONS[item.id]}</span>
+              <span className="label">{item.label}</span>
+              {item.id === 'Pengajuan' && derivedStats.pengajuan_menunggu > 0 && (
+                <span className="pim-menu-badge">{derivedStats.pengajuan_menunggu}</span>
+              )}
+              {item.id === 'Persetujuan WFA' && derivedStats.wfa_menunggu > 0 && (
+                <span className="pim-menu-badge">{derivedStats.wfa_menunggu}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-footer-line" />
+          <button
+            type="button"
+            className="sidebar-logout"
+            onClick={() => setConfirmLogout(true)}
+          >
+            <span className="icon">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+            </span>
+            <span>Logout</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <div className="main-content">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="topbar-menu-btn"
+              onClick={() => setSidebarOpen(prev => !prev)}
+              aria-label="Buka menu navigasi"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+            <span className="topbar-title">
+              {activeMenu === 'Dashboard'
+                ? (isMarketingDirector ? 'Dashboard Direktur Pemasaran' : 'Dashboard Direktur Utama')
+                : (PIMPINAN_TITLES[activeMenu] || activeMenu)}
+            </span>
+          </div>
+
+          <div className="topbar-right" style={{ position: 'relative' }}>
+            <span className="topbar-date">
+              <span>{dateStr}</span>
+            </span>
+
+            <button
+              type="button"
+              className="topbar-notif"
+              title="Notifikasi"
+              aria-label="Notifikasi"
+              onClick={() => setNotifOpen(prev => !prev)}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {unreadCount > 0 && <span className="pim-notif-count">{unreadCount}</span>}
+            </button>
+
+            {notifOpen && (
+              <div className="pim-notif-popover">
+                <div className="pim-notif-head">
+                  <strong>Notifikasi {profile.jabatan}</strong>
+                  <button type="button" className="pim-link-btn" onClick={handleMarkAllRead}>
+                    Tandai dibaca
+                  </button>
+                </div>
+                <div className="pim-notif-list">
+                  {notifications.length === 0 ? (
+                    <div className="pim-empty-sm">Belum ada notifikasi.</div>
+                  ) : (
+                    notifications.map(item => (
+                      <div key={item.id} className={`pim-notif-item ${item.is_read ? '' : 'unread'}`}>
+                        <div className="pim-notif-title">{item.judul}</div>
+                        <div className="pim-notif-msg">{item.pesan}</div>
+                        {item.detail && <div className="pim-notif-msg" style={{ opacity: 0.85 }}>{item.detail}</div>}
+                        <div className="pim-notif-time">{item.created_at || 'Baru saja'}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="topbar-avatar-btn"
+              onClick={() => selectMenu('Profil')}
+              title="Profil Pimpinan"
+              aria-label="Profil Pimpinan"
+            >
+              {profile.photo ? (
+                <img src={profile.photo} alt={profile.name} className="topbar-avatar-img" />
+              ) : (
+                initials
+              )}
+            </button>
+          </div>
+        </header>
+
+        {toast && <div className="pim-toast">{toast}</div>}
+
+        <div className="page-body">
+          {/* ================= 1. DASHBOARD PIMPINAN / DIREKTUR ================= */}
+          {activeMenu === 'Dashboard' && (
+            <div className="pim-stack">
+              <div className="dash-welcome">
+                <div>
+                  <span className="badge" style={{ marginBottom: 10 }}>
+                    {isMarketingDirector ? 'Portal Direktur Pemasaran · Divisi Marketing' : 'Portal Direktur Utama · Divisi Pimpinan'}
+                  </span>
+                  <h2>Selamat datang, {profile.name}</h2>
+                  <p>
+                    {isMarketingDirector
+                      ? 'Pantau kehadiran tim Marketing, persetujuan pulang WFA, pengajuan, laporan harian, dan evaluasi kinerja divisi Marketing.'
+                      : 'Pantau kehadiran tim, persetujuan pulang WFA, pergerakan lapangan, pengajuan, laporan harian, hingga evaluasi kinerja secara terpusat.'}
+                  </p>
+                </div>
+                <div className="pim-hero-actions">
+                  <button type="button" className="btn btn-primary" onClick={() => selectMenu('Persetujuan WFA')}>
+                    Persetujuan WFA ({derivedStats.wfa_menunggu})
+                  </button>
+                  <button type="button" className="btn btn-outline" onClick={() => selectMenu('Pengajuan')}>
+                    Pengajuan ({derivedStats.pengajuan_menunggu})
+                  </button>
+                </div>
+              </div>
+
+              <div className="stat-cards">
+                <div className="stat-card pastel-sky">
+                  <div className="stat-label">{isMarketingDirector ? 'Anggota Tim Marketing' : 'Total Anggota Tim'}</div>
+                  <div className="stat-val">{derivedStats.total_tim}</div>
+                  <div className="stat-sub">Jadwal {settings.tim_weekday_masuk} – {settings.tim_weekday_pulang} WIB</div>
+                </div>
+                <div className="stat-card pastel-mint">
+                  <div className="stat-label">Hadir Hari Ini</div>
+                  <div className="stat-val">{derivedStats.hadir_hari_ini}</div>
+                  <div className="stat-sub">{derivedStats.terlambat_hari_ini} terlambat tercatat</div>
+                </div>
+                <div className="stat-card pastel-peach">
+                  <div className="stat-label">Pulang WFA Menunggu</div>
+                  <div className="stat-val">{derivedStats.wfa_menunggu}</div>
+                  <div className="stat-sub">Perlu persetujuan pimpinan</div>
+                </div>
+                <div className="stat-card pastel-lavender">
+                  <div className="stat-label">Pengajuan Cuti/Izin</div>
+                  <div className="stat-val">{derivedStats.pengajuan_menunggu}</div>
+                  <div className="stat-sub">{derivedStats.pergerakan_aktif} aktivitas luar kantor</div>
+                </div>
+              </div>
+
+              <div className="dash-row">
+                <div className="card">
+                  <div className="card-head">
+                    <h3>Keterlambatan Terbaru</h3>
+                    <button type="button" className="pim-link-btn" onClick={() => selectMenu('Presensi Tim')}>
+                      Lihat Presensi
+                    </button>
+                  </div>
+                  {displayedLate.length === 0 ? (
+                    <div className="pim-empty-sm">Tidak ada keterlambatan tercatat.</div>
+                  ) : (
+                    <div className="pim-list-col">
+                      {displayedLate.map(item => (
+                        <div key={item.id} className="pim-row-card">
+                          <div>
+                            <strong>{item.name}</strong> · <span className="pim-muted">{item.divisi}</span>
+                            <div className="pim-subline">
+                              {item.tanggal} · Masuk {item.masuk} WIB ({item.tipe})
+                            </div>
+                            <div className="pim-reason-box">Alasan: {item.alasan}</div>
+                          </div>
+                          <span className="pim-pill pim-pill-pink">Terlambat</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h3>Aktivitas &amp; WFA Terbaru</h3>
+                    <button type="button" className="pim-link-btn" onClick={() => selectMenu('Persetujuan WFA')}>
+                      Cek WFA ({derivedStats.wfa_menunggu})
+                    </button>
+                  </div>
+                  <div className="pim-list-col">
+                    {displayedActivities.map((act, idx) => (
+                      <div key={idx} className="pim-activity-item">
+                        <span className={`pim-dot tone-${act.tone || 'mint'}`} />
+                        <div>
+                          <div className="pim-act-text">{act.text}</div>
+                          <div className="pim-muted" style={{ fontSize: '0.75rem' }}>{act.time}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 2. DATA TIM ================= */}
+          {activeMenu === 'Data Tim' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>{isMarketingDirector ? 'Daftar Anggota Tim Marketing' : 'Daftar Anggota Tim'}</h3>
+                    <div className="card-subtitle">Kelola profil karyawan dengan pilihan Divisi &amp; Jabatan dinamis</div>
+                  </div>
+                  <button type="button" className="btn btn-primary" onClick={openAddMember}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>Tambah Anggota Tim</span>
+                  </button>
+                </div>
+
+                <div className="pim-toolbar">
+                  <input
+                    type="text"
+                    className="profile-input pim-search"
+                    placeholder="Cari nama, email, divisi, jabatan, atau NIP..."
+                    value={teamSearch}
+                    onChange={e => setTeamSearch(e.target.value)}
+                  />
+                  <span className="pim-pill pim-pill-sky">
+                    Menampilkan {filteredTeam.length} dari {scopedTeam.length} anggota
+                  </span>
+                </div>
+
+                <div className="pim-table-wrap">
+                  <table className="pim-table">
+                    <thead>
+                      <tr>
+                        <th>Anggota Tim</th>
+                        <th>Divisi &amp; Jabatan</th>
+                        <th>NIP</th>
+                        <th>Kontak</th>
+                        <th>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredTeam.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="pim-empty-cell">Data anggota tim tidak ditemukan.</td>
+                        </tr>
+                      ) : (
+                        filteredTeam.map(m => (
+                          <tr key={m.id}>
+                            <td>
+                              <div className="pim-table-user">
+                                <span className="pim-table-avatar">
+                                  {m.photo ? <img src={m.photo} alt={m.name} /> : getInitials(m.name)}
+                                </span>
+                                <div>
+                                  <strong>{m.name}</strong>
+                                  <div className="pim-muted" style={{ fontSize: '0.78rem' }}>
+                                    @{m.username} · {m.email}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="pim-pill pim-pill-lavender">{m.divisi || '—'}</span>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem', marginTop: 4 }}>{m.jabatan || '—'}</div>
+                            </td>
+                            <td>{m.nip || '—'}</td>
+                            <td>{m.phone || '—'}</td>
+                            <td>
+                              <div className="pim-actions-row">
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm"
+                                  onClick={() => setDetailModal({ type: 'member', data: m })}
+                                >
+                                  Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm sky"
+                                  onClick={() => openEditMember(m)}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm danger"
+                                  onClick={() => setMemberToDelete(m)}
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 3. PRESENSI TIM ================= */}
+          {activeMenu === 'Presensi Tim' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Riwayat Presensi Tim</h3>
+                    <div className="card-subtitle">Pantau jam masuk/pulang, status keterlambatan, pulang lebih awal/lembur, dan metode WFO/WFA</div>
+                  </div>
+                  <span className="pim-pill pim-pill-mint">{filteredPresensi.length} catatan</span>
+                </div>
+
+                <div className="pim-toolbar">
+                  <div className="pim-chips">
+                    {['Semua', 'WFO', 'WFA', 'Terlambat'].map(tab => (
+                      <button
+                        key={tab}
+                        type="button"
+                        className={`pim-chip ${presensiFilter === tab ? 'active' : ''}`}
+                        onClick={() => setPresensiFilter(tab)}
+                      >
+                        {tab}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    className="profile-input pim-search"
+                    placeholder="Cari nama, divisi, atau lokasi..."
+                    value={presensiSearch}
+                    onChange={e => setPresensiSearch(e.target.value)}
+                  />
+                </div>
+
+                <div className="pim-table-wrap">
+                  <table className="pim-table">
+                    <thead>
+                      <tr>
+                        <th>Karyawan</th>
+                        <th>Tanggal</th>
+                        <th>Masuk / Pulang</th>
+                        <th>Metode</th>
+                        <th>Lokasi &amp; Keterangan</th>
+                        <th>Status</th>
+                        <th>Aksi &amp; Bukti</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredPresensi.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="pim-empty-cell">Tidak ada data presensi sesuai filter.</td>
+                        </tr>
+                      ) : (
+                        filteredPresensi.map(r => (
+                          <tr key={r.id}>
+                            <td>
+                              <strong>{r.name}</strong>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem' }}>{r.divisi}</div>
+                            </td>
+                            <td>{r.tanggal}</td>
+                            <td>
+                              <div>Masuk: <strong>{r.masuk}</strong></div>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem' }}>
+                                Pulang: {r.keluar !== '—' ? r.keluar : (r.wfa_jam_request ? `Req ${r.wfa_jam_request}` : '—')}
+                              </div>
+                              {r.status_pulang && (
+                                <span className={statusPillClass(r.status_pulang)} style={{ marginTop: 4 }}>
+                                  {r.status_pulang}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <span className="pim-pill pim-pill-sky">{r.tipe}{r.pulang_tipe ? ` → ${r.pulang_tipe}` : ''}</span>
+                              <div className="pim-muted" style={{ fontSize: '0.75rem', marginTop: 3 }}>{r.metode}</div>
+                            </td>
+                            <td>
+                              <div>{r.lokasi}</div>
+                              {r.keterlambatan_alasan && (
+                                <div className="pim-reason-box">Alasan telat: {r.keterlambatan_alasan}</div>
+                              )}
+                              {r.wfa_status && (
+                                <div style={{ marginTop: 5 }}>
+                                  <span className={statusPillClass(r.wfa_status)}>{r.wfa_status}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <span className={statusPillClass(r.status)}>{r.status}</span>
+                            </td>
+                            <td>
+                              <div className="pim-actions-row">
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm"
+                                  onClick={() => setDetailModal({ type: 'presensi', data: r })}
+                                >
+                                  Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm sky"
+                                  onClick={() => setPreviewMedia({
+                                    title: `Foto Presensi Masuk — ${r.name}`,
+                                    subtitle: `${r.tanggal} pukul ${r.masuk} WIB (${r.tipe} · ${r.lokasi})`,
+                                    imageUrl: r.foto,
+                                  })}
+                                >
+                                  Foto Masuk
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 4. PERSETUJUAN PULANG WFA ================= */}
+          {activeMenu === 'Persetujuan WFA' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Persetujuan Absen Pulang WFA</h3>
+                    <div className="card-subtitle">Karyawan yang absen masuk WFO dan mengajukan absen pulang WFA</div>
+                  </div>
+                  <span className="pim-pill pim-pill-peach">
+                    {derivedStats.wfa_menunggu} menunggu persetujuan
+                  </span>
+                </div>
+
+                <div className="pim-toolbar">
+                  <div className="pim-chips">
+                    {['Semua', 'Menunggu Persetujuan', 'WFA Disetujui', 'WFA Ditolak'].map(tab => {
+                      const count = tab === 'Semua'
+                        ? scopedWfaRequests.length
+                        : scopedWfaRequests.filter(w => w.wfa_status === tab).length;
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          className={`pim-chip ${wfaFilter === tab ? 'active' : ''}`}
+                          onClick={() => setWfaFilter(tab)}
+                        >
+                          {tab} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pim-list-col">
+                  {filteredWfaRequests.length === 0 ? (
+                    <div className="pim-empty-sm">Belum ada pengajuan absen pulang WFA untuk filter ini.</div>
+                  ) : (
+                    filteredWfaRequests.map(req => (
+                      <div key={req.id} className="pim-row-card">
+                        <div style={{ flex: 1 }}>
+                          <div className="pim-row-head">
+                            <strong>{req.name}</strong>
+                            <span className="pim-pill pim-pill-lavender">{req.divisi}</span>
+                            <span className={statusPillClass(req.wfa_status)}>{req.wfa_status}</span>
+                          </div>
+                          <div className="pim-subline">
+                            Tanggal: <strong>{req.tanggal}</strong> · Masuk WFO: <strong>{req.masuk} WIB</strong> · Request Pulang WFA: <strong>{req.wfa_jam_request} WIB</strong>
+                          </div>
+                          <p className="pim-desc">
+                            <strong>Alasan WFA:</strong> {req.wfa_alasan}
+                          </p>
+                          {req.wfa_status === 'WFA Disetujui' && req.status_pulang && (
+                            <div className="pim-subline" style={{ marginTop: 6 }}>
+                              Jam pulang tercatat: <strong>{req.keluar} WIB</strong> ({req.status_pulang})
+                            </div>
+                          )}
+                          {req.wfa_status === 'WFA Ditolak' && req.wfa_catatan_penolakan && (
+                            <div className="pim-reason-box">
+                              Catatan Penolakan: {req.wfa_catatan_penolakan} (Karyawan wajib absen pulang WFO)
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pim-actions-row">
+                          <button
+                            type="button"
+                            className="pim-btn-sm"
+                            onClick={() => setDetailModal({ type: 'wfa', data: req })}
+                          >
+                            Lihat Detail
+                          </button>
+                          {req.wfa_status === 'Menunggu Persetujuan' && (
+                            <>
+                              <button
+                                type="button"
+                                className="pim-btn-approve"
+                                onClick={() => handleApproveWfa(req)}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                <span>Setujui</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="pim-btn-reject"
+                                onClick={() => openRejectWfaModal(req)}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                                  <line x1="18" y1="6" x2="6" y2="18" />
+                                  <line x1="6" y1="6" x2="18" y2="18" />
+                                </svg>
+                                <span>Tolak</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 5. PERGERAKAN HARIAN ================= */}
+          {activeMenu === 'Pergerakan Harian' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Pergerakan Harian Tim</h3>
+                    <div className="card-subtitle">Monitor izin keluar, kunjungan kerja, jam kembali ke kantor, serta foto bukti</div>
+                  </div>
+                  <span className="pim-pill pim-pill-lavender">{filteredPergerakan.length} aktivitas</span>
+                </div>
+
+                <div className="pim-toolbar">
+                  <div className="pim-chips">
+                    {[
+                      { id: 'Semua', label: 'Semua Aktivitas' },
+                      { id: 'izin_keluar', label: 'Izin Keluar' },
+                      { id: 'kunjungan_kerja', label: 'Kunjungan Kerja' },
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        className={`pim-chip ${pergerakanFilter === tab.id ? 'active' : ''}`}
+                        onClick={() => setPergerakanFilter(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pim-table-wrap">
+                  <table className="pim-table">
+                    <thead>
+                      <tr>
+                        <th>Karyawan</th>
+                        <th>Jenis</th>
+                        <th>Waktu &amp; Kembali ke Kantor</th>
+                        <th>Keterangan Aktivitas</th>
+                        <th>Status</th>
+                        <th>Aksi &amp; Bukti</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredPergerakan.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="pim-empty-cell">Tidak ada aktivitas pergerakan sesuai filter.</td>
+                        </tr>
+                      ) : (
+                        filteredPergerakan.map(m => (
+                          <tr key={m.id}>
+                            <td>
+                              <strong>{m.name}</strong>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem' }}>{m.divisi} · {m.tanggal}</div>
+                            </td>
+                            <td>
+                              <span className="pim-pill pim-pill-lavender">
+                                {m.jenis === 'kunjungan_kerja' ? 'Kunjungan Kerja' : 'Izin Keluar'}
+                              </span>
+                            </td>
+                            <td>
+                              <div>Keluar: {m.jam_mulai} – {m.jam_selesai}</div>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem' }}>
+                                Kembali ke kantor: <strong>{m.jam_kembali || 'Belum kembali'}</strong>
+                              </div>
+                            </td>
+                            <td>{m.tujuan_alasan}</td>
+                            <td>
+                              <span className={statusPillClass(m.status)}>{m.status}</span>
+                            </td>
+                            <td>
+                              <div className="pim-actions-row">
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm"
+                                  onClick={() => setDetailModal({ type: 'pergerakan', data: m })}
+                                >
+                                  Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pim-btn-sm sky"
+                                  onClick={() => setPreviewMedia({
+                                    title: `Foto Bukti Aktivitas — ${m.name}`,
+                                    subtitle: `${m.tujuan_alasan} (${m.tanggal} · ${m.jam_mulai})`,
+                                    imageUrl: m.foto_bukti,
+                                  })}
+                                >
+                                  Aktivitas
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 6. PENGAJUAN ================= */}
+          {activeMenu === 'Pengajuan' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Persetujuan Pengajuan Cuti, Izin &amp; Sakit</h3>
+                    <div className="card-subtitle">Tinjau rincian dan lampiran sebelum menyetujui atau menolak dengan alasan</div>
+                  </div>
+                  <span className="pim-pill pim-pill-peach">
+                    {derivedStats.pengajuan_menunggu} menunggu keputusan
+                  </span>
+                </div>
+
+                <div className="pim-toolbar">
+                  <div className="pim-chips">
+                    {['Semua', 'Menunggu', 'Disetujui', 'Ditolak'].map(tab => {
+                      const count = tab === 'Semua'
+                        ? scopedPengajuan.length
+                        : scopedPengajuan.filter(p => p.status === tab).length;
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          className={`pim-chip ${pengajuanFilter === tab ? 'active' : ''}`}
+                          onClick={() => setPengajuanFilter(tab)}
+                        >
+                          {tab} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pim-list-col">
+                  {filteredPengajuan.length === 0 ? (
+                    <div className="pim-empty-sm">Tidak ada pengajuan untuk filter ini.</div>
+                  ) : (
+                    filteredPengajuan.map(item => (
+                      <div key={item.id} className="pim-row-card">
+                        <div style={{ flex: 1 }}>
+                          <div className="pim-row-head">
+                            <strong>{item.name}</strong>
+                            <span className="pim-pill pim-pill-sky">{item.jenis}</span>
+                            <span className={statusPillClass(item.status)}>{item.status}</span>
+                          </div>
+                          <div className="pim-subline">
+                            {item.divisi} · {item.tanggal_mulai} s.d. {item.tanggal_selesai}
+                          </div>
+                          <p className="pim-desc">{item.alasan}</p>
+                          {item.dokumen && (
+                            <div style={{ marginTop: 6 }}>
+                              <button
+                                type="button"
+                                className="pim-btn-sm"
+                                onClick={() => setPreviewDoc(item.dokumen)}
+                              >
+                                Lihat Dokumen: {item.dokumen.name}
+                              </button>
+                            </div>
+                          )}
+                          {item.status === 'Ditolak' && item.alasan_penolakan && (
+                            <div className="pim-reason-box">
+                              Alasan penolakan: {item.alasan_penolakan}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pim-actions-row">
+                          <button
+                            type="button"
+                            className="pim-btn-sm"
+                            onClick={() => setDetailModal({ type: 'pengajuan', data: item })}
+                          >
+                            Lihat Detail
+                          </button>
+                          {item.dokumen && (
+                            <button
+                              type="button"
+                              className="pim-btn-sm sky"
+                              onClick={() => setPreviewMedia({
+                                title: `Lampiran ${item.jenis} — ${item.name}`,
+                                subtitle: `${item.dokumen.name} (${item.dokumen.size || 'Lampiran'})`,
+                                imageUrl: item.dokumen.dataUrl && item.dokumen.type?.startsWith('image/')
+                                  ? item.dokumen.dataUrl
+                                  : null,
+                                fileDataUrl: item.dokumen.dataUrl,
+                                fileName: item.dokumen.name,
+                              })}
+                            >
+                              Lampiran
+                            </button>
+                          )}
+                          {item.status === 'Menunggu' && (
+                            <>
+                              <button
+                                type="button"
+                                className="pim-btn-approve"
+                                onClick={() => handleApprovePengajuan(item)}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                <span>Setujui</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="pim-btn-reject"
+                                onClick={() => openRejectModal(item)}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                                  <line x1="18" y1="6" x2="6" y2="18" />
+                                  <line x1="6" y1="6" x2="18" y2="18" />
+                                </svg>
+                                <span>Tolak</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 7. MONITORING LAPORAN HARIAN ================= */}
+          {activeMenu === 'Monitoring Laporan' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Monitoring Laporan Harian Tim</h3>
+                    <div className="card-subtitle">Pantau rencana kegiatan, realisasi, serta progres penyelesaian tugas</div>
+                  </div>
+                </div>
+
+                <div className="pim-summary-strip">
+                  <div className="pim-summary-chip">
+                    <span>Total Kegiatan</span>
+                    <strong>{laporanSummary.total}</strong>
+                  </div>
+                  <div className="pim-summary-chip">
+                    <span>Selesai</span>
+                    <strong style={{ color: '#059669' }}>{laporanSummary.selesai}</strong>
+                  </div>
+                  <div className="pim-summary-chip">
+                    <span>Dalam Proses</span>
+                    <strong style={{ color: '#d97706' }}>{laporanSummary.proses}</strong>
+                  </div>
+                  <div className="pim-summary-chip">
+                    <span>Belum Selesai</span>
+                    <strong style={{ color: '#be123c' }}>{laporanSummary.belum}</strong>
+                  </div>
+                </div>
+
+                <div className="pim-toolbar">
+                  <div className="pim-filter-inline">
+                    <label className="pim-inline-label">
+                      Tanggal:
+                      <input
+                        type="date"
+                        className="profile-input"
+                        value={laporanDate}
+                        onChange={e => setLaporanDate(e.target.value)}
+                      />
+                    </label>
+                    <label className="pim-inline-label">
+                      Anggota Tim:
+                      <select
+                        className="profile-input"
+                        value={laporanMemberFilter}
+                        onChange={e => setLaporanMemberFilter(e.target.value)}
+                      >
+                        <option value="Semua">Semua Anggota</option>
+                        {scopedTeam.map(m => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {(laporanDate || laporanMemberFilter !== 'Semua') && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => {
+                        setLaporanDate('');
+                        setLaporanMemberFilter('Semua');
+                      }}
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                </div>
+
+                <div className="pim-list-col">
+                  {filteredLaporan.length === 0 ? (
+                    <div className="pim-empty-sm">Belum ada laporan harian yang sesuai filter.</div>
+                  ) : (
+                    filteredLaporan.map(rep => (
+                      <div key={rep.id} className="pim-row-card">
+                        <div style={{ flex: 1 }}>
+                          <div className="pim-row-head">
+                            <strong>{rep.name}</strong>
+                            <span className="pim-muted" style={{ fontSize: '0.8rem' }}>{rep.divisi} · {rep.tanggal}</span>
+                            <span className="pim-pill pim-pill-lavender">{rep.source || 'Rencana'}</span>
+                            <span className={statusPillClass(rep.status)}>{rep.status}</span>
+                          </div>
+                          <div className="pim-rep-title">{rep.title}</div>
+                          <p className="pim-desc">Realisasi: {rep.description || '—'}</p>
+                          {rep.progress_note && (
+                            <div className="pim-subline">Catatan progres: {rep.progress_note}</div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="pim-btn-sm"
+                          onClick={() => setDetailModal({ type: 'laporan', data: rep })}
+                        >
+                          Lihat Detail
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 8. EVALUASI TIM ================= */}
+          {activeMenu === 'Evaluasi Tim' && (
+            <div className="pim-stack">
+              <div className="pim-eval-layout">
+                <div className="card">
+                  <div className="card-head">
+                    <div>
+                      <h3>Form Penilaian Kinerja Tim</h3>
+                      <div className="card-subtitle">Notifikasi &amp; hasil penilaian otomatis dikirim langsung ke akun anggota tim</div>
+                    </div>
+                    <span className="pim-pill pim-pill-mint">Rata-rata: {evalPreviewAvg} / 5.0</span>
+                  </div>
+
+                  <form onSubmit={handleSubmitEvaluation} className="pim-form">
+                    <div className="pim-form-grid">
+                      <div className="profile-form-group">
+                        <label>Anggota Tim</label>
+                        <select
+                          className="profile-input"
+                          value={activeEvalMemberId}
+                          onChange={e => setEvalForm(prev => ({ ...prev, user_id: e.target.value }))}
+                        >
+                          {scopedTeam.map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ({m.divisi || 'Tim'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="profile-form-group">
+                        <label>Periode Evaluasi</label>
+                        <input
+                          type="text"
+                          className="profile-input"
+                          value={evalForm.periode}
+                          onChange={e => setEvalForm(prev => ({ ...prev, periode: e.target.value }))}
+                          placeholder="Contoh: Desember 2026"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pim-score-list">
+                      {INDICATORS.map(ind => (
+                        <div key={ind.key} className="pim-score-row">
+                          <span className="pim-score-label">{ind.label}</span>
+                          <div className="pim-score-buttons">
+                            {[1, 2, 3, 4, 5].map(val => (
+                              <button
+                                key={val}
+                                type="button"
+                                className={`pim-score-btn ${evalForm[ind.key] === val ? 'active' : ''}`}
+                                onClick={() => setEvalForm(prev => ({ ...prev, [ind.key]: val }))}
+                              >
+                                {val}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="profile-form-group" style={{ marginTop: 14 }}>
+                      <label>Catatan Evaluasi *</label>
+                      <textarea
+                        rows={3}
+                        className="profile-input"
+                        placeholder="Tuliskan apresiasi dan umpan balik kinerja anggota tim..."
+                        value={evalForm.catatan}
+                        onChange={e => setEvalForm(prev => ({ ...prev, catatan: e.target.value }))}
+                      />
+                    </div>
+
+                    <div className="profile-form-group">
+                      <label>Fokus Peningkatan (Opsional)</label>
+                      <textarea
+                        rows={2}
+                        className="profile-input"
+                        placeholder="Saran pengembangan untuk periode berikutnya..."
+                        value={evalForm.peningkatan}
+                        onChange={e => setEvalForm(prev => ({ ...prev, peningkatan: e.target.value }))}
+                      />
+                    </div>
+
+                    <button type="submit" className="btn btn-primary">
+                      Simpan &amp; Kirim ke Akun Tim
+                    </button>
+                  </form>
+                </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h3>Riwayat Evaluasi Terkirim</h3>
+                    <span className="pim-pill pim-pill-lavender">{scopedEvaluations.length} penilaian</span>
+                  </div>
+
+                  <div className="pim-list-col">
+                    {scopedEvaluations.map(ev => {
+                      const vals = Object.values(ev.scores || {});
+                      const avg = vals.length
+                        ? (vals.reduce((acc, n) => acc + Number(n), 0) / vals.length).toFixed(1)
+                        : '—';
+                      return (
+                        <div key={ev.id} className="pim-row-card">
+                          <div style={{ flex: 1 }}>
+                            <div className="pim-row-head">
+                              <strong>{ev.name}</strong>
+                              <span className="pim-pill pim-pill-mint">Rata-rata {avg}/5</span>
+                              <span className="pim-pill pim-pill-lavender">{ev.periode}</span>
+                            </div>
+                            <div className="pim-subline">{ev.divisi} · {ev.tanggal}</div>
+                            <p className="pim-desc">{ev.catatan}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="pim-btn-sm"
+                            onClick={() => setDetailModal({ type: 'evaluasi', data: ev })}
+                          >
+                            Lihat Detail
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 9. PENGATURAN (JAM KERJA & DIVISI DINAMIS) ================= */}
+          {activeMenu === 'Pengaturan' && (
+            <div className="pim-stack">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Pengaturan Jam Kerja &amp; Validasi WFO</h3>
+                    <div className="card-subtitle">Jam kerja otomatis menentukan status Terlambat, Pulang Lebih Awal, dan Lembur</div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveSettings} className="pim-form">
+                  <div className="pim-form-section-title">Jadwal Senin – Jumat (Tim &amp; PKL/Magang)</div>
+                  <div className="pim-form-grid">
+                    <div className="profile-form-group">
+                      <label>Tim · Jam Masuk (Senin–Jumat)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.tim_weekday_masuk}
+                        onChange={e => setSettings(prev => ({ ...prev, tim_weekday_masuk: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Tim · Jam Pulang (Senin–Jumat)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.tim_weekday_pulang}
+                        onChange={e => setSettings(prev => ({ ...prev, tim_weekday_pulang: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>PKL/Magang · Jam Masuk (Senin–Jumat)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.pkl_weekday_masuk}
+                        onChange={e => setSettings(prev => ({ ...prev, pkl_weekday_masuk: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>PKL/Magang · Jam Pulang (Senin–Jumat)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.pkl_weekday_pulang}
+                        onChange={e => setSettings(prev => ({ ...prev, pkl_weekday_pulang: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pim-form-section-title">Jadwal Hari Sabtu (Tim &amp; PKL/Magang)</div>
+                  <div className="pim-form-grid">
+                    <div className="profile-form-group">
+                      <label>Tim · Jam Masuk (Sabtu)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.tim_saturday_masuk}
+                        onChange={e => setSettings(prev => ({ ...prev, tim_saturday_masuk: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Tim · Jam Pulang (Sabtu)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.tim_saturday_pulang}
+                        onChange={e => setSettings(prev => ({ ...prev, tim_saturday_pulang: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>PKL/Magang · Jam Masuk (Sabtu)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.pkl_saturday_masuk}
+                        onChange={e => setSettings(prev => ({ ...prev, pkl_saturday_masuk: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>PKL/Magang · Jam Pulang (Sabtu)</label>
+                      <input
+                        type="time"
+                        className="profile-input"
+                        value={settings.pkl_saturday_pulang}
+                        onChange={e => setSettings(prev => ({ ...prev, pkl_saturday_pulang: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pim-form-section-title">Toleransi Absensi, Kuota Cuti &amp; Lokasi Kantor</div>
+                  <div className="pim-form-grid">
+                    <div className="profile-form-group">
+                      <label>Toleransi Terlambat (Menit)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="120"
+                        className="profile-input"
+                        value={settings.batas_telat_menit}
+                        onChange={e => setSettings(prev => ({ ...prev, batas_telat_menit: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Ambang Hitung Lembur Setelah Jam Pulang (Menit)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="180"
+                        className="profile-input"
+                        value={settings.batas_lembur_menit}
+                        onChange={e => setSettings(prev => ({ ...prev, batas_lembur_menit: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Kuota Cuti Tahunan (Hari)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="60"
+                        className="profile-input"
+                        value={settings.kuota_cuti_tahunan}
+                        onChange={e => setSettings(prev => ({ ...prev, kuota_cuti_tahunan: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Periode Evaluasi Aktif</label>
+                      <input
+                        type="text"
+                        className="profile-input"
+                        value={settings.periode_evaluasi}
+                        onChange={e => setSettings(prev => ({ ...prev, periode_evaluasi: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Nama Kantor</label>
+                      <input
+                        type="text"
+                        className="profile-input"
+                        value={settings.nama_kantor}
+                        onChange={e => setSettings(prev => ({ ...prev, nama_kantor: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Radius Maksimal WFO (Meter)</label>
+                      <input
+                        type="number"
+                        min="10"
+                        max="2000"
+                        className="profile-input"
+                        value={settings.radius_meter}
+                        onChange={e => setSettings(prev => ({ ...prev, radius_meter: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Latitude</label>
+                      <input
+                        type="text"
+                        className="profile-input"
+                        value={settings.latitude}
+                        onChange={e => setSettings(prev => ({ ...prev, latitude: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Longitude</label>
+                      <input
+                        type="text"
+                        className="profile-input"
+                        value={settings.longitude}
+                        onChange={e => setSettings(prev => ({ ...prev, longitude: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary" style={{ marginTop: 8 }}>
+                    Simpan Pengaturan Jam Kerja
+                  </button>
+                </form>
+              </div>
+
+              {/* KELOLA DIVISI & JABATAN DINAMIS */}
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>Kelola Divisi &amp; Jabatan</h3>
+                    <div className="card-subtitle">Tambah, ubah, atau hapus divisi dan daftar jabatan agar form karyawan selalu dinamis</div>
+                  </div>
+                  <button type="button" className="btn btn-primary" onClick={openAddDivision}>
+                    + Tambah Divisi
+                  </button>
+                </div>
+
+                <div className="pim-table-wrap">
+                  <table className="pim-table">
+                    <thead>
+                      <tr>
+                        <th>Nama Divisi</th>
+                        <th>Daftar Jabatan</th>
+                        <th>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectableDivisions.map(div => (
+                        <tr key={div.id || div.name}>
+                          <td>
+                            <strong>{div.name}</strong>
+                            {div.is_leadership && (
+                              <span className="pim-pill pim-pill-mint" style={{ marginLeft: 8 }}>Pimpinan</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="pim-actions-row">
+                              {(div.positions || []).map(pos => (
+                                <span key={pos} className="pim-pill pim-pill-lavender">{pos}</span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="pim-actions-row">
+                              <button
+                                type="button"
+                                className="pim-btn-sm sky"
+                                onClick={() => openEditDivision(div)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="pim-btn-sm danger"
+                                onClick={() => setDivisionToDelete(div)}
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= 10. PROFIL PIMPINAN ================= */}
+          {activeMenu === 'Profil' && (
+            <ProfilPage
+              profile={profile}
+              onSaveProfile={updated => {
+                setProfile(updated);
+                localStorage.setItem('user', JSON.stringify(updated));
+                notifyToast('Profil pimpinan berhasil diperbarui.');
+              }}
+              onBackHome={() => selectMenu('Dashboard')}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* MODAL TAMBAH / EDIT ANGGOTA TIM (DROPDOWN DIVISI & JABATAN DINAMIS) */}
+      {memberModalOpen && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setMemberModalOpen(false)}
+        >
+          <div className="modal-box" style={{ maxWidth: 640 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setMemberModalOpen(false)}
+              aria-label="Tutup modal"
+            >
+              ✕
+            </button>
+
+            <h3 className="modal-title">{editingMember ? 'Edit Anggota Tim' : 'Tambah Anggota Tim Baru'}</h3>
+            <p className="modal-subtitle">
+              {editingMember
+                ? 'Perbarui data profil anggota tim. Perubahan password dilakukan langsung oleh anggota tim melalui menu Profil.'
+                : 'Pilih Divisi dan Jabatan dari daftar dinamis, lalu tentukan password awal akun tim.'}
+            </p>
+
+            <form onSubmit={handleSaveMember}>
+              <div className="pim-form-section-title">Informasi Akun</div>
+              <div className="pim-form-grid">
+                <div className="profile-form-group">
+                  <label>Nama Lengkap *</label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    required
+                    placeholder="Masukkan Nama Lengkap"
+                    value={memberForm.name}
+                    onChange={e => setMemberForm(prev => ({ ...prev, name: e.target.value }))}
+                  />
+                </div>
+                <div className="profile-form-group">
+                  <label>Username *</label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    required
+                    placeholder="Masukkan Username"
+                    value={memberForm.username}
+                    onChange={e => setMemberForm(prev => ({ ...prev, username: e.target.value }))}
+                  />
+                </div>
+                <div className="profile-form-group">
+                  <label>Email *</label>
+                  <input
+                    type="email"
+                    className="profile-input"
+                    required
+                    placeholder="Masukkan Email"
+                    value={memberForm.email}
+                    onChange={e => setMemberForm(prev => ({ ...prev, email: e.target.value }))}
+                  />
+                </div>
+                <div className="profile-form-group">
+                  <label>NIP {editingMember ? '' : '(Otomatis)'}</label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    placeholder="Terisi otomatis (mis. DEV-2026-006)"
+                    value={memberForm.nip}
+                    onChange={e => {
+                      setNipManuallyEdited(true);
+                      setMemberForm(prev => ({ ...prev, nip: e.target.value }));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="pim-form-section-title">Jabatan &amp; Kontak</div>
+              <div className="pim-form-grid">
+                <div className="profile-form-group">
+                  <label>Divisi *</label>
+                  <select
+                    className="profile-input"
+                    required
+                    value={memberForm.divisi}
+                    onChange={e => {
+                      const nextDiv = e.target.value;
+                      const validPositions = getPositionsForDivision(nextDiv);
+                      setMemberForm(prev => ({
+                        ...prev,
+                        divisi: nextDiv,
+                        jabatan: validPositions.includes(prev.jabatan) ? prev.jabatan : (validPositions[0] || ''),
+                        ...(!editingMember && !nipManuallyEdited
+                          ? { nip: generateNextNip(teamList, nextDiv) }
+                          : {}),
+                      }));
+                    }}
+                  >
+                    {selectableDivisions.map(div => (
+                      <option key={div.id || div.name} value={div.name}>
+                        {div.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="profile-form-group">
+                  <label>Jabatan *</label>
+                  <select
+                    className="profile-input"
+                    required
+                    value={memberForm.jabatan}
+                    onChange={e => setMemberForm(prev => ({ ...prev, jabatan: e.target.value }))}
+                  >
+                    {getPositionsForDivision(memberForm.divisi).map(pos => (
+                      <option key={pos} value={pos}>
+                        {pos}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="profile-form-group">
+                  <label>No. Telepon</label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    placeholder="08xxxxxxxxxx"
+                    value={memberForm.phone}
+                    onChange={e => setMemberForm(prev => ({ ...prev, phone: e.target.value }))}
+                  />
+                </div>
+                <div className="profile-form-group">
+                  <label>Alamat</label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    placeholder="Alamat lengkap"
+                    value={memberForm.alamat}
+                    onChange={e => setMemberForm(prev => ({ ...prev, alamat: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              {!editingMember && (
+                <>
+                  <div className="pim-form-section-title">Password Akun Awal</div>
+                  <div className="pim-form-grid">
+                    <div className="profile-form-group">
+                      <label>Password Awal *</label>
+                      <PasswordInput
+                        value={memberForm.password}
+                        required
+                        minLength={6}
+                        placeholder="Minimal 6 karakter"
+                        onChange={e => setMemberForm(prev => ({ ...prev, password: e.target.value }))}
+                      />
+                    </div>
+                    <div className="profile-form-group">
+                      <label>Konfirmasi Password *</label>
+                      <PasswordInput
+                        value={memberForm.password_confirmation}
+                        required
+                        minLength={6}
+                        placeholder="Ulangi password"
+                        onChange={e => setMemberForm(prev => ({ ...prev, password_confirmation: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {memberFormError && <div className="pim-error-text">{memberFormError}</div>}
+
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setMemberModalOpen(false)}>
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  {editingMember ? 'Simpan Perubahan' : 'Tambah Anggota Tim'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TAMBAH / EDIT DIVISI & JABATAN */}
+      {divisionModalOpen && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setDivisionModalOpen(false)}
+        >
+          <div className="modal-box" style={{ maxWidth: 480 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setDivisionModalOpen(false)}
+              aria-label="Tutup modal divisi"
+            >
+              ✕
+            </button>
+            <h3 className="modal-title">{editingDivision ? 'Edit Divisi & Jabatan' : 'Tambah Divisi Baru'}</h3>
+            <p className="modal-subtitle">
+              Tentukan nama divisi dan daftar jabatan yang tersedia pada dropdown tambah/edit karyawan.
+            </p>
+            <form onSubmit={handleSaveDivision}>
+              <div className="profile-form-group">
+                <label>Nama Divisi *</label>
+                <input
+                  type="text"
+                  className="profile-input"
+                  required
+                  placeholder="Contoh: Finance, Operations, Lainnya"
+                  value={divisionForm.name}
+                  onChange={e => setDivisionForm(prev => ({ ...prev, name: e.target.value }))}
+                />
+              </div>
+              <div className="profile-form-group">
+                <label>Daftar Jabatan (pisahkan dengan koma) *</label>
+                <textarea
+                  rows={3}
+                  className="profile-input"
+                  required
+                  placeholder="Contoh: Leader, Anggota, PKL / Magang"
+                  value={divisionForm.positionsText}
+                  onChange={e => setDivisionForm(prev => ({ ...prev, positionsText: e.target.value }))}
+                />
+              </div>
+              {divisionFormError && <div className="pim-error-text">{divisionFormError}</div>}
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setDivisionModalOpen(false)}>
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  {editingDivision ? 'Simpan Divisi' : 'Tambah Divisi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL LIHAT DETAIL TERPADU */}
+      {detailModal && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setDetailModal(null)}
+        >
+          <div className="modal-box" style={{ maxWidth: 580 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setDetailModal(null)}
+              aria-label="Tutup detail"
+            >
+              ✕
+            </button>
+
+            {detailModal.type === 'member' && (
+              <>
+                <div className="pim-detail-hero">
+                  <div className="pim-detail-avatar">
+                    {detailModal.data.photo
+                      ? <img src={detailModal.data.photo} alt={detailModal.data.name} />
+                      : getInitials(detailModal.data.name)}
+                  </div>
+                  <div>
+                    <h3 className="modal-title" style={{ marginBottom: 4 }}>{detailModal.data.name}</h3>
+                    <div className="pim-actions-row">
+                      <span className="pim-pill pim-pill-lavender">{detailModal.data.divisi || 'Tim'}</span>
+                      <span className="pim-pill pim-pill-sky">{detailModal.data.jabatan || 'Anggota'}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Username</span>
+                    <span className="pim-detail-value">@{detailModal.data.username}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">NIP</span>
+                    <span className="pim-detail-value">{detailModal.data.nip || '—'}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Email</span>
+                    <span className="pim-detail-value">{detailModal.data.email}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">No. Telepon</span>
+                    <span className="pim-detail-value">{detailModal.data.phone || '—'}</span>
+                  </div>
+                  <div className="pim-detail-item full">
+                    <span className="pim-detail-label">Alamat</span>
+                    <span className="pim-detail-value">{detailModal.data.alamat || '—'}</span>
+                  </div>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const target = detailModal.data;
+                      setDetailModal(null);
+                      openEditMember(target);
+                    }}
+                  >
+                    Edit Data
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'presensi' && (
+              <>
+                <h3 className="modal-title">Detail Presensi Tim</h3>
+                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi}</p>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Status Masuk</span>
+                    <span className={statusPillClass(detailModal.data.status)}>{detailModal.data.status}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jam Masuk</span>
+                    <span className="pim-detail-value">{detailModal.data.masuk} WIB</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jam Pulang</span>
+                    <span className="pim-detail-value">
+                      {detailModal.data.keluar !== '—' ? `${detailModal.data.keluar} WIB` : 'Belum pulang'}
+                    </span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Metode</span>
+                    <span className="pim-detail-value">{detailModal.data.tipe}{detailModal.data.pulang_tipe ? ` → ${detailModal.data.pulang_tipe}` : ''}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Status Pulang</span>
+                    <span className="pim-detail-value">{detailModal.data.status_pulang || detailModal.data.wfa_status || '—'}</span>
+                  </div>
+                </div>
+                {detailModal.data.keterlambatan_alasan && (
+                  <div className="pim-reason-box">
+                    Alasan Keterlambatan: {detailModal.data.keterlambatan_alasan}
+                  </div>
+                )}
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setPreviewMedia({
+                      title: `Foto Presensi Masuk — ${detailModal.data.name}`,
+                      subtitle: `${detailModal.data.tanggal} · ${detailModal.data.masuk} WIB`,
+                      imageUrl: detailModal.data.foto,
+                    })}
+                  >
+                    Foto Masuk
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'wfa' && (
+              <>
+                <h3 className="modal-title">Detail Pengajuan Pulang WFA</h3>
+                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi}</p>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Status WFA</span>
+                    <span className={statusPillClass(detailModal.data.wfa_status)}>{detailModal.data.wfa_status}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jam Masuk WFO</span>
+                    <span className="pim-detail-value">{detailModal.data.masuk} WIB</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jam Request Pulang WFA</span>
+                    <span className="pim-detail-value">{detailModal.data.wfa_jam_request} WIB</span>
+                  </div>
+                </div>
+                <div className="pim-detail-note">
+                  <strong>Alasan Pulang WFA:</strong> {detailModal.data.wfa_alasan}
+                </div>
+                {detailModal.data.wfa_catatan_penolakan && (
+                  <div className="pim-reason-box">
+                    Catatan Penolakan: {detailModal.data.wfa_catatan_penolakan}
+                  </div>
+                )}
+                <div className="modal-actions">
+                  {detailModal.data.wfa_status === 'Menunggu Persetujuan' && (
+                    <>
+                      <button
+                        type="button"
+                        className="pim-btn-reject"
+                        onClick={() => {
+                          const target = detailModal.data;
+                          setDetailModal(null);
+                          openRejectWfaModal(target);
+                        }}
+                      >
+                        Tolak
+                      </button>
+                      <button
+                        type="button"
+                        className="pim-btn-approve"
+                        onClick={() => {
+                          const target = detailModal.data;
+                          setDetailModal(null);
+                          handleApproveWfa(target);
+                        }}
+                      >
+                        Setujui
+                      </button>
+                    </>
+                  )}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'pergerakan' && (
+              <>
+                <h3 className="modal-title">Detail Pergerakan Harian</h3>
+                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi}</p>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jenis Aktivitas</span>
+                    <span className="pim-detail-value">
+                      {detailModal.data.jenis === 'kunjungan_kerja' ? 'Kunjungan Kerja' : 'Izin Keluar'}
+                    </span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Waktu Keluar</span>
+                    <span className="pim-detail-value">{detailModal.data.jam_mulai} – {detailModal.data.jam_selesai}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Kembali ke Kantor</span>
+                    <span className="pim-detail-value">{detailModal.data.jam_kembali || 'Belum kembali'}</span>
+                  </div>
+                  <div className="pim-detail-item full">
+                    <span className="pim-detail-label">Status</span>
+                    <span className={statusPillClass(detailModal.data.status)}>{detailModal.data.status}</span>
+                  </div>
+                </div>
+                <div className="pim-detail-note">
+                  <strong>Keterangan Aktivitas:</strong> {detailModal.data.tujuan_alasan}
+                </div>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setPreviewMedia({
+                      title: `Foto Bukti Aktivitas — ${detailModal.data.name}`,
+                      subtitle: detailModal.data.tujuan_alasan,
+                      imageUrl: detailModal.data.foto_bukti,
+                    })}
+                  >
+                    Lihat Foto Bukti
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'pengajuan' && (
+              <>
+                <h3 className="modal-title">Detail Pengajuan {detailModal.data.jenis}</h3>
+                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi}</p>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Jenis Pengajuan</span>
+                    <span className="pim-detail-value">{detailModal.data.jenis}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Status</span>
+                    <span className={statusPillClass(detailModal.data.status)}>{detailModal.data.status}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal Mulai</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal_mulai}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal Selesai</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal_selesai}</span>
+                  </div>
+                </div>
+                <div className="pim-detail-note">
+                  <strong>Alasan Pengajuan:</strong> {detailModal.data.alasan}
+                </div>
+                {detailModal.data.dokumen && (
+                  <div className="pim-detail-note" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <div>
+                      <strong>Dokumen Pendukung:</strong> {detailModal.data.dokumen.name}{' '}
+                      {detailModal.data.dokumen.size ? `(${detailModal.data.dokumen.size})` : ''}
+                    </div>
+                    <button
+                      type="button"
+                      className="pim-btn-sm"
+                      onClick={() => setPreviewDoc(detailModal.data.dokumen)}
+                    >
+                      Preview Dokumen
+                    </button>
+                  </div>
+                )}
+                {detailModal.data.alasan_penolakan && (
+                  <div className="pim-reason-box">
+                    Alasan Penolakan: {detailModal.data.alasan_penolakan}
+                  </div>
+                )}
+                <div className="modal-actions">
+                  {detailModal.data.status === 'Menunggu' && (
+                    <>
+                      <button
+                        type="button"
+                        className="pim-btn-reject"
+                        onClick={() => {
+                          const target = detailModal.data;
+                          setDetailModal(null);
+                          openRejectModal(target);
+                        }}
+                      >
+                        Tolak
+                      </button>
+                      <button
+                        type="button"
+                        className="pim-btn-approve"
+                        onClick={() => {
+                          const target = detailModal.data;
+                          setDetailModal(null);
+                          handleApprovePengajuan(target);
+                        }}
+                      >
+                        Setujui
+                      </button>
+                    </>
+                  )}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'laporan' && (
+              <>
+                <h3 className="modal-title">Detail Laporan Harian</h3>
+                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi} · {detailModal.data.tanggal}</p>
+                <div className="pim-detail-grid">
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Sumber Rencana</span>
+                    <span className="pim-detail-value">{detailModal.data.source || 'Rencana Hari Ini'}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Status Pekerjaan</span>
+                    <span className={statusPillClass(detailModal.data.status)}>{detailModal.data.status}</span>
+                  </div>
+                  <div className="pim-detail-item full">
+                    <span className="pim-detail-label">Rencana Kegiatan</span>
+                    <span className="pim-detail-value">{detailModal.data.title}</span>
+                  </div>
+                </div>
+                <div className="pim-detail-note">
+                  <strong>Realisasi:</strong> {detailModal.data.description || '—'}
+                </div>
+                {detailModal.data.progress_note && (
+                  <div className="pim-detail-note">
+                    <strong>Catatan Progres:</strong> {detailModal.data.progress_note}
+                  </div>
+                )}
+                <div className="modal-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+
+            {detailModal.type === 'evaluasi' && (
+              <>
+                <h3 className="modal-title">Detail Evaluasi Kinerja</h3>
+                <p className="modal-subtitle">
+                  {detailModal.data.name} · {detailModal.data.divisi} · Periode {detailModal.data.periode}
+                </p>
+                <div className="pim-detail-grid">
+                  {INDICATORS.map(ind => (
+                    <div key={ind.key} className="pim-detail-item">
+                      <span className="pim-detail-label">{ind.label}</span>
+                      <span className="pim-detail-value">{detailModal.data.scores?.[ind.key] || '—'} / 5</span>
+                    </div>
+                  ))}
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal Penilaian</span>
+                    <span className="pim-detail-value">{detailModal.data.tanggal}</span>
+                  </div>
+                </div>
+                <div className="pim-detail-note">
+                  <strong>Catatan Evaluasi:</strong> {detailModal.data.catatan}
+                </div>
+                {detailModal.data.peningkatan && (
+                  <div className="pim-detail-note">
+                    <strong>Fokus Peningkatan:</strong> {detailModal.data.peningkatan}
+                  </div>
+                )}
+                <div className="modal-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailModal(null)}>
+                    Tutup
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TOLAK PENGAJUAN CUTI / IZIN */}
+      {rejectModalTarget && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setRejectModalTarget(null)}
+        >
+          <div className="modal-box" style={{ maxWidth: 480 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setRejectModalTarget(null)}
+              aria-label="Tutup modal penolakan"
+            >
+              ✕
+            </button>
+            <h3 className="modal-title">Tolak Pengajuan {rejectModalTarget.jenis}</h3>
+            <p className="modal-subtitle">
+              Karyawan: <strong>{rejectModalTarget.name}</strong> ({rejectModalTarget.tanggal_mulai} s.d. {rejectModalTarget.tanggal_selesai})
+            </p>
+            <form onSubmit={handleSubmitReject}>
+              <div className="profile-form-group">
+                <label>Alasan Penolakan (Wajib Diisi) *</label>
+                <textarea
+                  rows={3}
+                  className="profile-input"
+                  placeholder="Jelaskan alasan penolakan secara jelas untuk karyawan..."
+                  value={rejectReason}
+                  onChange={e => {
+                    setRejectReason(e.target.value);
+                    if (rejectError) setRejectError('');
+                  }}
+                />
+                {rejectError && <div className="pim-error-text">{rejectError}</div>}
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setRejectModalTarget(null)}>
+                  Batal
+                </button>
+                <button type="submit" className="pim-btn-reject">
+                  Konfirmasi Penolakan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TOLAK PENGAJUAN PULANG WFA */}
+      {rejectWfaTarget && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setRejectWfaTarget(null)}
+        >
+          <div className="modal-box" style={{ maxWidth: 480 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setRejectWfaTarget(null)}
+              aria-label="Tutup modal tolak WFA"
+            >
+              ✕
+            </button>
+            <h3 className="modal-title">Tolak Absen Pulang WFA</h3>
+            <p className="modal-subtitle">
+              Karyawan: <strong>{rejectWfaTarget.name}</strong> ({rejectWfaTarget.tanggal} · Request {rejectWfaTarget.wfa_jam_request} WIB)
+            </p>
+            <form onSubmit={handleSubmitWfaReject}>
+              <div className="profile-form-group">
+                <label>Catatan Penolakan (Wajib Diisi) *</label>
+                <textarea
+                  rows={3}
+                  className="profile-input"
+                  placeholder="Jelaskan catatan penolakan (karyawan akan diwajibkan absen pulang WFO)..."
+                  value={rejectWfaReason}
+                  onChange={e => {
+                    setRejectWfaReason(e.target.value);
+                    if (rejectWfaError) setRejectWfaError('');
+                  }}
+                />
+                {rejectWfaError && <div className="pim-error-text">{rejectWfaError}</div>}
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setRejectWfaTarget(null)}>
+                  Batal
+                </button>
+                <button type="submit" className="pim-btn-reject">
+                  Tolak Pulang WFA
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PRATINJAU FOTO / LAMPIRAN */}
+      {previewMedia && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={() => setPreviewMedia(null)}>
+          <div className="modal-box" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setPreviewMedia(null)}
+              aria-label="Tutup pratinjau"
+            >
+              ✕
+            </button>
+            <h3 className="modal-title">{previewMedia.title}</h3>
+            <p className="modal-subtitle">{previewMedia.subtitle}</p>
+            {previewMedia.imageUrl ? (
+              <img src={previewMedia.imageUrl} alt={previewMedia.title} className="pim-preview-img" />
+            ) : (
+              <div className="pim-preview-placeholder">
+                <span>Bukti tercatat di sistem ({previewMedia.fileName || 'Foto/Lampiran tersimpan'}).</span>
+                {previewMedia.fileDataUrl && (
+                  <a
+                    href={previewMedia.fileDataUrl}
+                    download={previewMedia.fileName || 'lampiran'}
+                    className="btn btn-primary btn-sm"
+                    style={{ marginTop: 10 }}
+                  >
+                    Unduh Lampiran
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* KONFIRMASI HAPUS ANGGOTA TIM */}
+      <ConfirmModal
+        open={Boolean(memberToDelete)}
+        title="Hapus Anggota Tim"
+        message={`Apakah Anda yakin ingin menghapus ${memberToDelete?.name || 'anggota ini'} dari data tim?`}
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        danger
+        onCancel={() => setMemberToDelete(null)}
+        onConfirm={handleConfirmDeleteMember}
+      />
+
+      {/* KONFIRMASI HAPUS DIVISI */}
+      <ConfirmModal
+        open={Boolean(divisionToDelete)}
+        title="Hapus Divisi"
+        message={`Apakah Anda yakin ingin menghapus divisi ${divisionToDelete?.name || ''}?`}
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        danger
+        onCancel={() => setDivisionToDelete(null)}
+        onConfirm={handleConfirmDeleteDivision}
+      />
+
+      {/* KONFIRMASI LOGOUT PIMPINAN */}
+      <ConfirmModal
+        open={confirmLogout}
+        title="Konfirmasi Logout"
+        message={`Apakah Anda yakin ingin keluar dari Portal ${profile.jabatan}?`}
+        confirmLabel="Ya, Logout"
+        cancelLabel="Batal"
+        danger
+        onCancel={() => setConfirmLogout(false)}
+        onConfirm={() => {
+          setConfirmLogout(false);
+          onLogout?.();
+        }}
+      />
+
+      {/* MODAL PREVIEW DOKUMEN PENGAJUAN */}
+      {previewDoc && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={() => setPreviewDoc(null)} style={{ zIndex: 1200 }}>
+          <div className="modal-card" style={{ maxWidth: 680, width: '92%' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div>
+                <h3 className="modal-title" style={{ margin: 0 }}>{previewDoc.name || 'Dokumen Pendukung'}</h3>
+                {previewDoc.size && <div className="pim-subline">{previewDoc.size}</div>}
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewDoc(null)}>
+                Tutup
+              </button>
+            </div>
+            {previewDoc.dataUrl ? (
+              previewDoc.type?.startsWith('image/') ? (
+                <div style={{ textAlign: 'center', maxHeight: '65vh', overflow: 'auto' }}>
+                  <img
+                    src={previewDoc.dataUrl}
+                    alt={previewDoc.name}
+                    style={{ maxWidth: '100%', maxHeight: '62vh', borderRadius: 8 }}
+                  />
+                </div>
+              ) : previewDoc.type === 'application/pdf' ? (
+                <iframe
+                  src={previewDoc.dataUrl}
+                  title={previewDoc.name}
+                  style={{ width: '100%', height: '65vh', border: '1px solid #e2e8f0', borderRadius: 8 }}
+                />
+              ) : (
+                <div style={{ padding: 20, textAlign: 'center' }}>
+                  <p>Format dokumen ({previewDoc.type || 'tidak diketahui'}) tidak dapat dipratinjau langsung.</p>
+                  <a href={previewDoc.dataUrl} download={previewDoc.name} className="btn btn-primary">
+                    Unduh Dokumen
+                  </a>
+                </div>
+              )
+            ) : (
+              <div style={{ padding: 20, textAlign: 'center', color: '#64748b' }}>
+                Data pratinjau dokumen tidak tersedia.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

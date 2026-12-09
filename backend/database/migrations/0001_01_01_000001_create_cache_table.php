@@ -1,3 +1,7 @@
+<<<<<<< HEAD
+=======
+
+>>>>>>> 8c0feada (sistem absensi)
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -6,6 +10,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+<<<<<<< HEAD
     /**
      * Run the migrations.
      */
@@ -31,5 +36,29 @@ return new class extends Migration
     {
         Schema::dropIfExists('cache');
         Schema::dropIfExists('cache_locks');
+=======
+    public function up(): void
+    {
+        if (!Schema::hasTable('cache')) {
+            Schema::create('cache', function (Blueprint $table) {
+                $table->string('key')->primary();
+                $table->mediumText('value');
+                $table->integer('expiration');
+            });
+        }
+
+        if (!Schema::hasTable('cache_locks')) {
+            Schema::create('cache_locks', function (Blueprint $table) {
+                $table->string('key')->primary();
+                $table->string('owner');
+                $table->integer('expiration');
+            });
+        }
+    }
+
+    public function down(): void
+    {
+        // 
+>>>>>>> 8c0feada (sistem absensi)
     }
 };

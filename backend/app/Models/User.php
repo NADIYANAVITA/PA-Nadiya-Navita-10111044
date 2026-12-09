@@ -19,8 +19,21 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+<<<<<<< HEAD
         'email',
         'password',
+=======
+        'username',
+        'email',
+        'password',
+        'role',
+        'jabatan',
+        'divisi',
+        'phone',
+        'alamat',
+        'photo',
+        'api_token',
+>>>>>>> 8c0feada (sistem absensi)
     ];
 
     /**
@@ -31,6 +44,10 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+<<<<<<< HEAD
+=======
+        'api_token',
+>>>>>>> 8c0feada (sistem absensi)
     ];
 
     /**
