@@ -45,6 +45,8 @@ class PengajuanController extends Controller
             'jenis' => $l->jenis,
             'tanggal_mulai' => $l->tanggal_mulai,
             'tanggal_selesai' => $l->tanggal_selesai,
+            'jam_mulai' => $l->jam_mulai,
+            'jam_selesai' => $l->jam_selesai,
             'alasan' => $l->alasan,
             'dokumen' => $l->dokumen_nama ? [
                 'name' => $l->dokumen_nama,
@@ -84,6 +86,8 @@ class PengajuanController extends Controller
             'jenis' => ['required', 'in:Cuti,Izin,Sakit'],
             'tanggal_mulai' => ['required', 'date'],
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'jam_mulai' => ['nullable', 'string', 'max:10'],
+            'jam_selesai' => ['nullable', 'string', 'max:10'],
             'alasan' => ['required', 'string', 'max:2000'],
             'dokumen' => ['nullable', 'array'],
             'dokumen.name' => ['nullable', 'string', 'max:255'],
@@ -99,6 +103,8 @@ class PengajuanController extends Controller
             'jenis' => $data['jenis'],
             'tanggal_mulai' => $data['tanggal_mulai'],
             'tanggal_selesai' => $data['tanggal_selesai'],
+            'jam_mulai' => $data['jam_mulai'] ?? null,
+            'jam_selesai' => $data['jam_selesai'] ?? null,
             'alasan' => trim($data['alasan']),
             'dokumen_nama' => $dok['name'] ?? null,
             'dokumen_size' => $dok['size'] ?? null,
@@ -145,6 +151,8 @@ class PengajuanController extends Controller
             'jenis' => ['required', 'in:Cuti,Izin,Sakit'],
             'tanggal_mulai' => ['required', 'date'],
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'jam_mulai' => ['nullable', 'string', 'max:10'],
+            'jam_selesai' => ['nullable', 'string', 'max:10'],
             'alasan' => ['required', 'string', 'max:2000'],
             'dokumen' => ['nullable', 'array'],
             'dokumen.name' => ['nullable', 'string', 'max:255'],
@@ -157,6 +165,8 @@ class PengajuanController extends Controller
         $leave->jenis = $data['jenis'];
         $leave->tanggal_mulai = $data['tanggal_mulai'];
         $leave->tanggal_selesai = $data['tanggal_selesai'];
+        $leave->jam_mulai = $data['jam_mulai'] ?? null;
+        $leave->jam_selesai = $data['jam_selesai'] ?? null;
         $leave->alasan = trim($data['alasan']);
 
         if (!empty($data['remove_dokumen'])) {

@@ -30,7 +30,7 @@ export const DEFAULT_DIVISIONS = [
   { id: 1, name: 'Developer', positions: ['Leader', 'Anggota'], is_leadership: false },
   { id: 2, name: 'Marketing', positions: ['Leader', 'Anggota'], is_leadership: false },
   { id: 3, name: 'Creative Design', positions: ['Leader', 'Anggota'], is_leadership: false },
-  { id: 4, name: 'Lainnya', positions: ['PKL / Magang'], is_leadership: false },
+  { id: 4, name: 'Lainnya', positions: ['PKL', 'Magang'], is_leadership: false },
   { id: 5, name: 'Pimpinan', positions: ['Direktur Utama', 'Direktur Pemasaran'], is_leadership: true },
 ];
 

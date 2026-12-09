@@ -22,6 +22,8 @@ function normalizePengajuanItem(r) {
     jenis: r.jenis,
     tanggalMulai: r.tanggal_mulai || r.tanggalMulai,
     tanggalSelesai: r.tanggal_selesai || r.tanggalSelesai,
+    jamMulai: r.jam_mulai || r.jamMulai || '',
+    jamSelesai: r.jam_selesai || r.jamSelesai || '',
     alasan: r.alasan || '',
     dokumen: r.dokumen || null,
     status: r.status || 'Menunggu',
@@ -145,6 +147,8 @@ export default function PengajuanPage() {
     jenis: 'Cuti',
     tanggalMulai: todayISO,
     tanggalSelesai: todayISO,
+    jamMulai: '08:00',
+    jamSelesai: '17:00',
     alasan: '',
     dokumen: null,
   });
@@ -223,6 +227,8 @@ export default function PengajuanPage() {
       jenis: 'Cuti',
       tanggalMulai: todayISO,
       tanggalSelesai: todayISO,
+      jamMulai: '08:00',
+      jamSelesai: '17:00',
       alasan: '',
       dokumen: null,
     });
@@ -236,6 +242,8 @@ export default function PengajuanPage() {
       jenis: item.jenis,
       tanggalMulai: item.tanggalMulai,
       tanggalSelesai: item.tanggalSelesai,
+      jamMulai: item.jamMulai || '08:00',
+      jamSelesai: item.jamSelesai || '17:00',
       alasan: item.alasan,
       dokumen: item.dokumen || null,
     });
@@ -263,6 +271,8 @@ export default function PengajuanPage() {
       jenis: form.jenis,
       tanggal_mulai: form.tanggalMulai,
       tanggal_selesai: form.tanggalSelesai,
+      jam_mulai: form.jamMulai || null,
+      jam_selesai: form.jamSelesai || null,
       alasan: form.alasan.trim(),
       dokumen: form.dokumen,
       remove_dokumen: editingId ? !form.dokumen : false,
@@ -426,6 +436,30 @@ export default function PengajuanPage() {
               <div className="pgj-duration-box">
                 <span className="lbl">Durasi</span>
                 <span className="val">{durationDays} Hari</span>
+              </div>
+            </div>
+
+            <div className="pgj-date-row">
+              <div className="profile-form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="pgj-jam-start">Dari Jam</label>
+                <input
+                  id="pgj-jam-start"
+                  className="profile-input"
+                  type="time"
+                  value={form.jamMulai}
+                  onChange={e => setForm(prev => ({ ...prev, jamMulai: e.target.value }))}
+                />
+              </div>
+
+              <div className="profile-form-group" style={{ marginBottom: 0 }}>
+                <label htmlFor="pgj-jam-end">Sampai Jam</label>
+                <input
+                  id="pgj-jam-end"
+                  className="profile-input"
+                  type="time"
+                  value={form.jamSelesai}
+                  onChange={e => setForm(prev => ({ ...prev, jamSelesai: e.target.value }))}
+                />
               </div>
             </div>
 

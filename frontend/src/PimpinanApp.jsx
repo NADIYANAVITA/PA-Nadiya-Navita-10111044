@@ -1843,7 +1843,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   <input
                     type="text"
                     className="profile-input pim-search"
-                    placeholder="Cari nama, email, divisi, jabatan, atau NIP..."
+                    placeholder="Cari nama, email, divisi, jabatan, atau ID / Kode Tim..."
                     value={teamSearch}
                     onChange={e => setTeamSearch(e.target.value)}
                   />
@@ -1858,7 +1858,7 @@ export default function PimpinanApp({ user, onLogout }) {
                       <tr>
                         <th>Anggota Tim</th>
                         <th>Divisi &amp; Jabatan</th>
-                        <th>NIP</th>
+                        <th>ID / Kode Tim</th>
                         <th>Kontak</th>
                         <th>Aksi</th>
                       </tr>
@@ -2302,6 +2302,7 @@ export default function PimpinanApp({ user, onLogout }) {
                           </div>
                           <div className="pim-subline">
                             {item.divisi} · {item.tanggal_mulai} s.d. {item.tanggal_selesai}
+                            {item.jam_mulai && item.jam_selesai ? ` · ${item.jam_mulai}–${item.jam_selesai} WIB` : ''}
                           </div>
                           <p className="pim-desc">{item.alasan}</p>
                           {item.dokumen && (
@@ -2936,7 +2937,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   />
                 </div>
                 <div className="profile-form-group">
-                  <label>NIP {editingMember ? '' : '(Otomatis)'}</label>
+                  <label>ID Tim {editingMember ? '' : ''}</label>
                   <input
                     type="text"
                     className="profile-input"
@@ -2984,13 +2985,26 @@ export default function PimpinanApp({ user, onLogout }) {
                     className="profile-input"
                     required
                     value={memberForm.jabatan}
-                    onChange={e => setMemberForm(prev => ({ ...prev, jabatan: e.target.value }))}
+                    onChange={e => setMemberForm(prev => ({
+                      ...prev,
+                      jabatan: e.target.value
+                    }))}
                   >
-                    {getPositionsForDivision(memberForm.divisi).map(pos => (
-                      <option key={pos} value={pos}>
-                        {pos}
-                      </option>
-                    ))}
+                    {memberForm.divisi.toLowerCase() === 'lainnya' ? (
+                      <>
+                        <option value="PKL">PKL</option>
+                        <option value="Magang">Magang</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="">Pilih Jabatan</option>
+                        {getPositionsForDivision(memberForm.divisi).map(pos => (
+                          <option key={pos} value={pos}>
+                            {pos}
+                          </option>
+                        ))}
+                      </>
+                    )}
                   </select>
                 </div>
                 <div className="profile-form-group">
@@ -2998,7 +3012,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   <input
                     type="text"
                     className="profile-input"
-                    placeholder="08xxxxxxxxxx"
+                    placeholder="Masukkan Nomor Telepon"
                     value={memberForm.phone}
                     onChange={e => setMemberForm(prev => ({ ...prev, phone: e.target.value }))}
                   />
@@ -3008,7 +3022,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   <input
                     type="text"
                     className="profile-input"
-                    placeholder="Alamat lengkap"
+                    placeholder="Masukkan Alamat Lengkap"
                     value={memberForm.alamat}
                     onChange={e => setMemberForm(prev => ({ ...prev, alamat: e.target.value }))}
                   />
@@ -3017,10 +3031,10 @@ export default function PimpinanApp({ user, onLogout }) {
 
               {!editingMember && (
                 <>
-                  <div className="pim-form-section-title">Password Akun Awal</div>
+                  <div className="pim-form-section-title">Password Akun</div>
                   <div className="pim-form-grid">
                     <div className="profile-form-group">
-                      <label>Password Awal *</label>
+                      <label>Password*</label>
                       <PasswordInput
                         value={memberForm.password}
                         required
@@ -3097,7 +3111,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   rows={3}
                   className="profile-input"
                   required
-                  placeholder="Contoh: Leader, Anggota, PKL / Magang"
+                  placeholder="Contoh: Leader, Anggota, PKL, Magang"
                   value={divisionForm.positionsText}
                   onChange={e => setDivisionForm(prev => ({ ...prev, positionsText: e.target.value }))}
                 />
@@ -3156,7 +3170,7 @@ export default function PimpinanApp({ user, onLogout }) {
                     <span className="pim-detail-value">@{detailModal.data.username}</span>
                   </div>
                   <div className="pim-detail-item">
-                    <span className="pim-detail-label">NIP</span>
+                    <span className="pim-detail-label">ID / Kode Tim</span>
                     <span className="pim-detail-value">{detailModal.data.nip || '—'}</span>
                   </div>
                   <div className="pim-detail-item">
@@ -3382,6 +3396,14 @@ export default function PimpinanApp({ user, onLogout }) {
                     <span className="pim-detail-label">Tanggal Selesai</span>
                     <span className="pim-detail-value">{detailModal.data.tanggal_selesai}</span>
                   </div>
+                  {(detailModal.data.jam_mulai || detailModal.data.jam_selesai) && (
+                    <div className="pim-detail-item">
+                      <span className="pim-detail-label">Jam</span>
+                      <span className="pim-detail-value">
+                        {detailModal.data.jam_mulai || '—'} s.d. {detailModal.data.jam_selesai || '—'} WIB
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <div className="pim-detail-note">
                   <strong>Alasan Pengajuan:</strong> {detailModal.data.alasan}

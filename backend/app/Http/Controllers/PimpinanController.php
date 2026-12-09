@@ -433,6 +433,8 @@ class PimpinanController extends Controller
                 'jenis' => $l->jenis,
                 'tanggal_mulai' => $l->tanggal_mulai,
                 'tanggal_selesai' => $l->tanggal_selesai,
+                'jam_mulai' => $l->jam_mulai,
+                'jam_selesai' => $l->jam_selesai,
                 'alasan' => $l->alasan,
                 'dokumen' => $l->dokumen_nama ? [
                     'name' => $l->dokumen_nama,

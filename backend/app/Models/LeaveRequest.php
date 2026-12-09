@@ -15,6 +15,8 @@ class LeaveRequest extends Model
         'jenis',
         'tanggal_mulai',
         'tanggal_selesai',
+        'jam_mulai',
+        'jam_selesai',
         'alasan',
         'dokumen_nama',
         'dokumen_size',
