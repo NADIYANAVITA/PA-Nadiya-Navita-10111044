@@ -12,6 +12,9 @@ class LeaveRequest extends Model
 
     protected $fillable = [
         'user_id',
+        'pic_id',
+        'pic_note',
+        'pic_decided_at',
         'jenis',
         'tanggal_mulai',
         'tanggal_selesai',
@@ -29,5 +32,9 @@ class LeaveRequest extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+    public function pic(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'pic_id');
     }
 }

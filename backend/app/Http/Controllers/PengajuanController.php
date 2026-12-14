@@ -13,8 +13,10 @@ class PengajuanController extends Controller
     private function resolveUser(Request $request): ?User
     {
         $token = $request->bearerToken();
+
         if ($token) {
             $byToken = User::where('api_token', $token)->first();
+
             if ($byToken) {
                 return $byToken;
             }
@@ -25,6 +27,7 @@ class PengajuanController extends Controller
 
         if ($userId) {
             $u = User::find((int) $userId);
+
             if ($u) {
                 return $u;
             }
@@ -42,6 +45,8 @@ class PengajuanController extends Controller
         return [
             'id' => $l->id,
             'user_id' => $l->user_id,
+            'pic_id' => $l->pic_id,
+            'pic_note' => $l->pic_note,
             'jenis' => $l->jenis,
             'tanggal_mulai' => $l->tanggal_mulai,
             'tanggal_selesai' => $l->tanggal_selesai,
@@ -63,6 +68,7 @@ class PengajuanController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $this->resolveUser($request);
+
         if (!$user) {
             return response()->json(['message' => 'User tidak ditemukan.'], 401);
         }
@@ -78,6 +84,7 @@ class PengajuanController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $this->resolveUser($request);
+
         if (!$user) {
             return response()->json(['message' => 'User tidak ditemukan.'], 401);
         }
@@ -100,6 +107,7 @@ class PengajuanController extends Controller
 
         $leave = LeaveRequest::create([
             'user_id' => $user->id,
+            'pic_id' => $user->pic_id ?? null,
             'jenis' => $data['jenis'],
             'tanggal_mulai' => $data['tanggal_mulai'],
             'tanggal_selesai' => $data['tanggal_selesai'],
@@ -114,6 +122,7 @@ class PengajuanController extends Controller
             'alasan_penolakan' => null,
         ]);
 
+        // Kirim notifikasi ke Pimpinan
         AppNotification::create([
             'target_role' => 'Pimpinan',
             'user_id' => $user->id,
@@ -125,8 +134,22 @@ class PengajuanController extends Controller
             'is_read' => false,
         ]);
 
+        // Jika memiliki PIC Tim, kirim notifikasi juga ke PIC terkait agar bisa di-ACC oleh PIC atau Pimpinan
+        if (!empty($user->pic_id)) {
+            AppNotification::create([
+                'target_role' => 'Tim',
+                'user_id' => $user->pic_id,
+                'tipe' => 'pengajuan',
+                'judul' => "Pengajuan {$leave->jenis} Baru (Tim Bimbingan)",
+                'pesan' => "{$user->name} mengajukan {$leave->jenis} ({$leave->tanggal_mulai} s.d. {$leave->tanggal_selesai}).",
+                'detail' => "Alasan: {$leave->alasan}",
+                'target_link' => 'Approval PIC',
+                'is_read' => false,
+            ]);
+        }
+
         return response()->json([
-            'message' => 'Pengajuan berhasil dikirim ke pimpinan.',
+            'message' => 'Pengajuan berhasil dikirim dan menunggu persetujuan PIC/Pimpinan.',
             'request' => $this->serializeLeave($leave),
         ], 201);
     }
@@ -134,17 +157,23 @@ class PengajuanController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $user = $this->resolveUser($request);
+
         if (!$user) {
             return response()->json(['message' => 'User tidak ditemukan.'], 401);
         }
 
-        $leave = LeaveRequest::where('id', $id)->where('user_id', $user->id)->first();
+        $leave = LeaveRequest::where('id', $id)
+            ->where('user_id', $user->id)
+            ->first();
+
         if (!$leave) {
             return response()->json(['message' => 'Pengajuan tidak ditemukan.'], 404);
         }
 
-        if ($leave->status !== 'Menunggu') {
-            return response()->json(['message' => 'Hanya pengajuan berstatus Menunggu yang dapat diubah.'], 422);
+        if (!in_array($leave->status, ['Menunggu', 'Menunggu PIC'], true)) {
+            return response()->json([
+                'message' => 'Pengajuan yang sudah diproses tidak dapat diubah.'
+            ], 422);
         }
 
         $data = $request->validate([
@@ -193,17 +222,23 @@ class PengajuanController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $user = $this->resolveUser($request);
+
         if (!$user) {
             return response()->json(['message' => 'User tidak ditemukan.'], 401);
         }
 
-        $leave = LeaveRequest::where('id', $id)->where('user_id', $user->id)->first();
+        $leave = LeaveRequest::where('id', $id)
+            ->where('user_id', $user->id)
+            ->first();
+
         if (!$leave) {
             return response()->json(['message' => 'Pengajuan tidak ditemukan.'], 404);
         }
 
-        if ($leave->status !== 'Menunggu') {
-            return response()->json(['message' => 'Hanya pengajuan berstatus Menunggu yang dapat dibatalkan/dihapus.'], 422);
+        if (!in_array($leave->status, ['Menunggu', 'Menunggu PIC'], true)) {
+            return response()->json([
+                'message' => 'Pengajuan yang sudah diproses tidak dapat dibatalkan/dihapus.'
+            ], 422);
         }
 
         $leave->delete();

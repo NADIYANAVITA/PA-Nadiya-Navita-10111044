@@ -124,6 +124,14 @@ class AttendanceController extends Controller
             return response()->json(['message' => 'Pengguna tidak ditemukan.'], 404);
         }
 
+        if (($data['metode'] ?? '') === 'QR' && !empty($data['qr_code']) && str_starts_with($data['qr_code'], 'SIHADIR-QR|')) {
+            $parts = explode('|', $data['qr_code']);
+            $qrUserId = $parts[1] ?? '';
+            if ($qrUserId !== '' && (int) $qrUserId !== (int) $user->id) {
+                return response()->json(['message' => 'QR Code ini milik akun lain. Gunakan QR Code akun Anda sendiri.'], 422);
+            }
+        }
+
         $todayDate = now()->toDateString();
         $existing = Attendance::where('user_id', $user->id)
             ->where('tanggal', $todayDate)
@@ -177,6 +185,14 @@ class AttendanceController extends Controller
         $user = $this->resolveUser($data['user_id'] ?? null, $data['email'] ?? null);
         if (!$user) {
             return response()->json(['message' => 'Pengguna tidak ditemukan.'], 404);
+        }
+
+        if (($data['metode'] ?? '') === 'QR' && !empty($data['qr_code']) && str_starts_with($data['qr_code'], 'SIHADIR-QR|')) {
+            $parts = explode('|', $data['qr_code']);
+            $qrUserId = $parts[1] ?? '';
+            if ($qrUserId !== '' && (int) $qrUserId !== (int) $user->id) {
+                return response()->json(['message' => 'QR Code ini milik akun lain. Gunakan QR Code akun Anda sendiri.'], 422);
+            }
         }
 
         $todayDate = now()->toDateString();

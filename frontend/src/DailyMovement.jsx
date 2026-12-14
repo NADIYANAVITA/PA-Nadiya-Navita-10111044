@@ -1,50 +1,19 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import {
+  createPergerakanApi,
+  fetchMyPergerakanApi,
+  returnPergerakanApi,
+} from './services/api';
+import { getJakartaTimeHHMM, getJakartaTodayISO } from './utils/workConfig';
 
-const DUMMY_IZIN = [
-  {
-    id: 1,
-    tanggal: '2026-11-24',
-    jam: '11:00–14:00',
-    kembali: '13:55',
-    alasan: 'Urusan keluarga',
-    status: 'Selesai',
-    foto: null,
-    fotoKembali: null,
-  },
-  {
-    id: 2,
-    tanggal: '2026-11-28',
-    jam: '13:00–15:30',
-    kembali: '—',
-    alasan: 'Keperluan administrasi bank',
-    status: 'Di Luar Kantor',
-    foto: null,
-    fotoKembali: null,
-  },
-];
-
-const DUMMY_KUNJUNGAN = [
-  {
-    id: 1,
-    tanggal: '2026-11-25',
-    tujuan: 'Klien A — Sudirman',
-    masuk: '09:30',
-    keluar: '12:00',
-    status: 'Selesai',
-    foto: null,
-    fotoKembali: null,
-  },
-  {
-    id: 2,
-    tanggal: '2026-11-28',
-    tujuan: 'Klien B — Kuningan',
-    masuk: '10:15',
-    keluar: '—',
-    status: 'Berlangsung',
-    foto: null,
-    fotoKembali: null,
-  },
-];
+function getCurrentUser() {
+  try {
+    const raw = localStorage.getItem('user');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatTanggal(str) {
   if (!str) return '—';
@@ -56,11 +25,290 @@ function formatTanggal(str) {
 }
 
 function nowTimeHHMM() {
-  return new Date().toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  return getJakartaTimeHHMM();
+}
+
+function todayISO() {
+  return getJakartaTodayISO();
+}
+
+function normalizeMovement(m) {
+  const jamMulai = m.jam_mulai || m.jamMulai || '—';
+  const jamSelesai = m.jam_selesai || m.jamSelesai || '—';
+  const jamKembali = m.jam_kembali || m.jamKembali || '—';
+  const melebihiEstimasi = Boolean(
+    m.melebihi_estimasi ||
+    (jamKembali && jamKembali !== '—' && jamSelesai && jamSelesai !== '—' && jamKembali > jamSelesai)
+  );
+  return {
+    id: m.id,
+    tanggal: m.tanggal,
+    jenis: m.jenis,
+    jamMulai,
+    jamSelesai,
+    jam: `${jamMulai}–${jamSelesai}`,
+    kembali: jamKembali,
+    alasan: m.tujuan_alasan || m.alasan || '',
+    alasanTerlambat: m.alasan_terlambat || m.alasanTerlambat || '',
+    status: m.status || 'Berlangsung',
+    melebihiEstimasi,
+    approvalStatus: m.approval_status || m.approvalStatus || (melebihiEstimasi ? 'Menunggu' : null),
+    approvalNote: m.approval_note || m.approvalNote || '',
+    approvedBy: m.approved_by || m.approvedBy || '',
+    foto: m.foto_bukti || m.foto || null,
+    fotoKembali: m.foto_kembali || m.fotoKembali || null,
+  };
+}
+
+function OvertimeApprovalBadge({ item }) {
+  if (!item.melebihiEstimasi) return null;
+  const st = item.approvalStatus || 'Menunggu';
+  if (st === 'Disetujui') {
+    return (
+      <span
+        className="badge-pill badge-success"
+        style={{ marginLeft: 6, fontSize: '0.72rem' }}
+        title={item.approvedBy ? `Disetujui oleh ${item.approvedBy}` : 'Melebihi estimasi & sudah di-ACC'}
+      >
+        ✓ Di-ACC
+      </span>
+    );
+  }
+  if (st === 'Ditolak') {
+    return (
+      <span
+        className="badge-pill badge-danger"
+        style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700 }}
+        title={item.approvalNote ? `Ditolak: ${item.approvalNote}` : 'Melebihi estimasi & Tidak Di-ACC'}
+      >
+        ⚠ Tidak Di-ACC
+      </span>
+    );
+  }
+  return (
+    <span
+      className="badge-pill badge-warning"
+      style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700, background: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b' }}
+      title="Realisasi melebihi estimasi dan menunggu ACC Pimpinan/PIC"
+    >
+      ⚠ Butuh ACC
+    </span>
+  );
+}
+
+function ReturnModal({ target, onClose, onConfirm }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [captured, setCaptured] = useState(null);
+  const [flipHorizontal, setFlipHorizontal] = useState(false);
+  const [jamKembali, setJamKembali] = useState(() => nowTimeHHMM());
+  const [alasanTerlambat, setAlasanTerlambat] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const estimasi = target?.jamSelesai && target.jamSelesai !== '—' ? target.jamSelesai : '';
+  const isOvertime = Boolean(estimasi && jamKembali && jamKembali > estimasi);
+
+  const startCamera = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+      setCameraActive(true);
+    } catch {
+      // Kamera opsional jika perangkat tidak mendukung / izin ditolak
+    }
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    setCameraActive(false);
+  }, []);
+
+  useEffect(() => {
+    if (target) {
+      setCaptured(null);
+      setJamKembali(nowTimeHHMM());
+      setAlasanTerlambat('');
+      setError('');
+      startCamera();
+    } else {
+      stopCamera();
+    }
+    return () => stopCamera();
+  }, [target, startCamera, stopCamera]);
+
+  const capture = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (flipHorizontal) {
+      context.translate(canvas.width, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(video, 0, 0);
+    setCaptured(canvas.toDataURL('image/jpeg', 0.9));
+    stopCamera();
+  };
+
+  const retake = () => {
+    setCaptured(null);
+    startCamera();
+  };
+
+  const handleConfirm = async () => {
+    setError('');
+    if (isOvertime && !alasanTerlambat.trim()) {
+      setError(`Waktu kembali (${jamKembali}) melebihi estimasi (${estimasi}). Alasan keterlambatan wajib diisi.`);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onConfirm({
+        jam_kembali: jamKembali,
+        foto_kembali: captured || null,
+        alasan_terlambat: isOvertime ? alasanTerlambat.trim() : '',
+      });
+    } catch (err) {
+      setError(err.message || 'Gagal mencatat kembali ke kantor.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!target) return null;
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal-box">
+        <button type="button" className="modal-close" onClick={onClose}>✕</button>
+        <h3 className="modal-title">Kembali ke Kantor</h3>
+        <p className="modal-subtitle">
+          {target.alasan} {estimasi ? `· Estimasi kembali: ${estimasi} WIB` : ''}
+        </p>
+
+        <div className="profile-form-group">
+          <label>Jam Realisasi Kembali *</label>
+          <input
+            type="time"
+            className="profile-input"
+            value={jamKembali}
+            onChange={e => {
+              setJamKembali(e.target.value);
+              if (error) setError('');
+            }}
+          />
+        </div>
+
+        {isOvertime && (
+          <div
+            style={{
+              background: '#fef3c7',
+              border: '1px solid #f59e0b',
+              borderRadius: 10,
+              padding: 12,
+              marginBottom: 14,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: '#b45309', fontSize: '0.85rem', marginBottom: 6 }}>
+              ⚠ Waktu realisasi ({jamKembali}) melebihi estimasi ({estimasi})
+            </div>
+            <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#78350f', marginBottom: 4 }}>
+              Alasan Melebihi Estimasi (Wajib Diisi) *
+            </label>
+            <textarea
+              rows={2}
+              className="profile-input"
+              placeholder="Jelaskan alasan keterlambatan kembali ke kantor..."
+              value={alasanTerlambat}
+              onChange={e => {
+                setAlasanTerlambat(e.target.value);
+                if (error) setError('');
+              }}
+            />
+          </div>
+        )}
+
+        <div className="profile-form-group">
+          <label>Foto Bukti Kembali (Kamera)</label>
+          {captured ? (
+            <>
+              <img src={captured} alt="Preview foto kembali" className="preview-img" />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ width: '100%', marginBottom: 8 }}
+                onClick={retake}
+              >
+                Ambil Ulang
+              </button>
+            </>
+          ) : (
+            <div className="camera-box">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  display: 'block',
+                  transform: flipHorizontal ? 'scaleX(-1)' : 'none',
+                }}
+              />
+              {!cameraActive && (
+                <div className="camera-overlay">
+                  <p>Menyiapkan kamera (opsional jika tidak tersedia)...</p>
+                </div>
+              )}
+              {cameraActive && <div className="camera-frame" />}
+            </div>
+          )}
+
+          {cameraActive && !captured && (
+            <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setFlipHorizontal(v => !v)}
+              >
+                {flipHorizontal ? 'Orientasi: Dibalik' : 'Normal'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ flex: 1 }}
+                onClick={capture}
+              >
+                Ambil Foto
+              </button>
+            </div>
+          )}
+        </div>
+
+        {error && <div className="pim-error-text" style={{ marginBottom: 10 }}>{error}</div>}
+
+        <div className="modal-actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Batal</button>
+          <button type="button" className="btn btn-primary" disabled={submitting} onClick={handleConfirm}>
+            {submitting ? 'Menyimpan...' : 'Konfirmasi Kembali'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function CameraModal({ open, onClose, onCapture, title }) {
@@ -108,31 +356,17 @@ function CameraModal({ open, onClose, onCapture, title }) {
   const capture = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
-
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-
     const context = canvas.getContext('2d');
     if (flipHorizontal) {
       context.translate(canvas.width, 0);
       context.scale(-1, 1);
     }
     context.drawImage(video, 0, 0);
-
     setCaptured(canvas.toDataURL('image/jpeg', 0.9));
     stopCamera();
-  };
-
-  const retake = () => {
-    setCaptured(null);
-    startCamera();
-  };
-
-  const confirm = () => {
-    if (!captured) return;
-    onCapture(captured);
-    onClose();
   };
 
   if (!open) return null;
@@ -151,7 +385,7 @@ function CameraModal({ open, onClose, onCapture, title }) {
               type="button"
               className="btn btn-outline"
               style={{ width: '100%', marginBottom: 10 }}
-              onClick={retake}
+              onClick={() => { setCaptured(null); startCamera(); }}
             >
               Ambil Ulang
             </button>
@@ -180,21 +414,12 @@ function CameraModal({ open, onClose, onCapture, title }) {
           </div>
         )}
 
-        {cameraActive && (
+        {cameraActive && !captured && (
           <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => setFlipHorizontal(v => !v)}
-            >
+            <button type="button" className="btn btn-outline" onClick={() => setFlipHorizontal(v => !v)}>
               {flipHorizontal ? 'Orientasi: Dibalik' : 'Normal (Non-Mirror)'}
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ flex: 1 }}
-              onClick={capture}
-            >
+            <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={capture}>
               Ambil Foto
             </button>
           </div>
@@ -202,7 +427,12 @@ function CameraModal({ open, onClose, onCapture, title }) {
 
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Batal</button>
-          <button type="button" className="btn btn-primary" disabled={!captured} onClick={confirm}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!captured}
+            onClick={() => { onCapture(captured); onClose(); }}
+          >
             Gunakan Foto Ini
           </button>
         </div>
@@ -218,7 +448,7 @@ function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLab
 
   useEffect(() => {
     if (open) {
-      setForm({});
+      setForm({ tanggal: todayISO() });
       setFoto(null);
     }
   }, [open]);
@@ -229,7 +459,7 @@ function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLab
     setForm(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = e => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     for (const field of fields) {
       if (field.required && !form[field.name]) {
@@ -237,7 +467,7 @@ function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLab
         return;
       }
     }
-    onSubmit({ ...form, foto });
+    await onSubmit({ ...form, foto });
     onClose();
   };
 
@@ -287,42 +517,24 @@ function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLab
                     style={{ maxHeight: 190, objectFit: 'cover' }}
                   />
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      style={{ flex: 1 }}
-                      onClick={() => setCameraOpen(true)}
-                    >
+                    <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => setCameraOpen(true)}>
                       Ambil Ulang
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setFoto(null)}
-                    >
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFoto(null)}>
                       Hapus
                     </button>
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  style={{ width: '100%' }}
-                  onClick={() => setCameraOpen(true)}
-                >
+                <button type="button" className="btn btn-outline" style={{ width: '100%' }} onClick={() => setCameraOpen(true)}>
                   Buka Kamera
                 </button>
               )}
             </div>
 
             <div className="modal-actions">
-              <button type="button" className="btn btn-ghost" onClick={onClose}>
-                Batal
-              </button>
-              <button type="submit" className="btn btn-primary">
-                {submitLabel || 'Simpan'}
-              </button>
+              <button type="button" className="btn btn-ghost" onClick={onClose}>Batal</button>
+              <button type="submit" className="btn btn-primary">{submitLabel || 'Simpan'}</button>
             </div>
           </form>
         </div>
@@ -340,77 +552,82 @@ function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLab
 
 export default function DailyMovement() {
   const [activeTab, setActiveTab] = useState('izin');
-  const [izin, setIzin] = useState(DUMMY_IZIN);
-  const [kunjungan, setKunjungan] = useState(DUMMY_KUNJUNGAN);
+  const [movements, setMovements] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [returnTarget, setReturnTarget] = useState(null); // { type: 'izin'|'kunjungan', id }
+  const [returnTarget, setReturnTarget] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    let active = true;
+    const currentUser = getCurrentUser();
+    if (!currentUser) return;
+    fetchMyPergerakanApi(currentUser)
+      .then(res => {
+        if (!active) return;
+        const rows = Array.isArray(res?.movements) ? res.movements : [];
+        setMovements(rows.map(normalizeMovement));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const izin = useMemo(
+    () => movements.filter(m => m.jenis === 'izin_keluar'),
+    [movements]
+  );
+  const kunjungan = useMemo(
+    () => movements.filter(m => m.jenis === 'kunjungan_kerja'),
+    [movements]
+  );
 
   const summary = useMemo(() => {
-    const aktifIzin = izin.filter(i => i.status !== 'Selesai').length;
-    const aktifKunjungan = kunjungan.filter(k => k.status !== 'Selesai').length;
-    const selesai =
-      izin.filter(i => i.status === 'Selesai').length +
-      kunjungan.filter(k => k.status === 'Selesai').length;
+    const aktif = movements.filter(m => m.status !== 'Selesai').length;
+    const selesai = movements.filter(m => m.status === 'Selesai').length;
     return {
       totalIzin: izin.length,
       totalKunjungan: kunjungan.length,
-      sedangDiluar: aktifIzin + aktifKunjungan,
+      sedangDiluar: aktif,
       selesai,
     };
-  }, [izin, kunjungan]);
+  }, [movements, izin.length, kunjungan.length]);
 
-  const handleAddIzin = data => {
-    setIzin(prev => [
-      {
-        id: Date.now(),
-        tanggal: data.tanggal,
-        jam: `${data.jamMulai}–${data.jamSelesai}`,
-        kembali: '—',
-        alasan: data.alasan,
-        status: 'Di Luar Kantor',
-        foto: data.foto,
-        fotoKembali: null,
-      },
-      ...prev,
-    ]);
+  const handleAddMovement = async (jenis, data) => {
+    const currentUser = getCurrentUser();
+    const payload = {
+      tanggal: data.tanggal,
+      jenis,
+      jam_mulai: data.jamMulai,
+      jam_selesai: data.jamSelesai,
+      tujuan_alasan: data.alasan || data.tujuan || '',
+      foto_bukti: data.foto || null,
+    };
+
+    try {
+      const res = await createPergerakanApi(currentUser, payload);
+      if (res?.movement) {
+        setMovements(prev => [normalizeMovement(res.movement), ...prev]);
+        setFeedback({ type: 'success', text: res.message || 'Aktivitas berhasil disimpan.' });
+        return;
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        setFeedback({ type: 'error', text: err.message || 'Gagal menyimpan pergerakan.' });
+        return;
+      }
+    }
+
+    setMovements(prev => [normalizeMovement({ id: Date.now(), ...payload, status: jenis === 'izin_keluar' ? 'Di Luar Kantor' : 'Berlangsung' }), ...prev]);
   };
 
-  const handleAddKunjungan = data => {
-    setKunjungan(prev => [
-      {
-        id: Date.now(),
-        tanggal: data.tanggal,
-        tujuan: data.tujuan,
-        masuk: data.jamMasuk,
-        keluar: '—',
-        status: 'Berlangsung',
-        foto: data.foto,
-        fotoKembali: null,
-      },
-      ...prev,
-    ]);
-  };
-
-  const handleConfirmReturn = (fotoKembali) => {
+  const handleConfirmReturn = async (payload) => {
     if (!returnTarget) return;
-    const jamKembali = nowTimeHHMM();
-    if (returnTarget.type === 'izin') {
-      setIzin(prev =>
-        prev.map(item =>
-          item.id === returnTarget.id
-            ? { ...item, kembali: jamKembali, status: 'Selesai', fotoKembali }
-            : item
-        )
-      );
-    } else {
-      setKunjungan(prev =>
-        prev.map(item =>
-          item.id === returnTarget.id
-            ? { ...item, keluar: jamKembali, status: 'Selesai', fotoKembali }
-            : item
-        )
-      );
+    const currentUser = getCurrentUser();
+    const res = await returnPergerakanApi(returnTarget.id, currentUser, payload);
+    if (res?.movement) {
+      const updated = normalizeMovement(res.movement);
+      setMovements(prev => prev.map(item => (item.id === returnTarget.id ? updated : item)));
+      setFeedback({ type: 'success', text: res.message || 'Jam kembali berhasil dicatat.' });
     }
     setReturnTarget(null);
   };
@@ -425,12 +642,14 @@ export default function DailyMovement() {
   const fieldsKunjungan = [
     { name: 'tanggal', label: 'Tanggal Kunjungan', type: 'date', required: true },
     { name: 'tujuan', label: 'Lokasi / Tujuan Kunjungan', type: 'text', required: true, placeholder: 'Contoh: Klien A — Sudirman' },
-    { name: 'jamMasuk', label: 'Jam Berangkat', type: 'time', required: true },
+    { name: 'jamMulai', label: 'Jam Berangkat', type: 'time', required: true },
+    { name: 'jamSelesai', label: 'Estimasi Kembali', type: 'time', required: true },
   ];
+
+  const activeList = activeTab === 'izin' ? izin : kunjungan;
 
   return (
     <div className="page-body laporan-page">
-      {/* Top Header Card */}
       <div className="laporan-top-card card">
         <div className="laporan-top-left">
           <div className="laporan-title-row">
@@ -438,7 +657,7 @@ export default function DailyMovement() {
             <span className="badge-pill badge-primary">Izin Keluar &amp; Kunjungan</span>
           </div>
           <p className="laporan-subtitle">
-            Catat aktivitas izin keluar, kunjungan kerja, serta bukti foto saat <strong>Kembali ke Kantor</strong> dengan jam kembali otomatis.
+            Catat aktivitas izin keluar, kunjungan kerja, estimasi kembali, serta alasan jika realisasi melebihi estimasi.
           </p>
         </div>
 
@@ -447,7 +666,13 @@ export default function DailyMovement() {
         </button>
       </div>
 
-      {/* Summary Strip */}
+      {feedback.text && (
+        <div className={`alert ${feedback.type === 'error' ? 'alert-danger' : 'alert-success'}`} style={{ marginBottom: 12 }}>
+          <span>{feedback.text}</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFeedback({ type: '', text: '' })}>✕</button>
+        </div>
+      )}
+
       <div className="laporan-summary-strip">
         <div className="laporan-sum-pill lavender">
           <span className="num">{summary.totalIzin}</span>
@@ -467,7 +692,6 @@ export default function DailyMovement() {
         </div>
       </div>
 
-      {/* Tabs */}
       <div className="dm-tabs" style={{ marginBottom: 0 }}>
         <button
           type="button"
@@ -485,204 +709,130 @@ export default function DailyMovement() {
         </button>
       </div>
 
-      {/* Table Card */}
-      {activeTab === 'izin' ? (
-        <section className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Riwayat Izin Keluar</h3>
-              <p className="card-subtitle">Klik &ldquo;Kembali ke Kantor&rdquo; setelah selesai beraktivitas di luar</p>
-            </div>
-            <span className="badge-pill badge-muted">{izin.length} Catatan</span>
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">
+              {activeTab === 'izin' ? 'Riwayat Izin Keluar' : 'Riwayat Kunjungan Kerja'}
+            </h3>
+            <p className="card-subtitle">
+              Aktivitas yang melebihi estimasi kembali membutuhkan ACC dari Pimpinan atau PIC Tim
+            </p>
           </div>
-          <div className="card-body">
-            <div className="data-table-wrap">
-              {izin.length === 0 ? (
-                <div className="empty-state">
-                  <p>Belum ada data izin keluar.</p>
-                </div>
-              ) : (
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Bukti</th>
-                      <th>Tanggal</th>
-                      <th>Jam</th>
-                      <th>Kembali</th>
-                      <th>Alasan</th>
-                      <th>Status</th>
-                      <th>Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {izin.map(item => (
-                      <tr key={item.id}>
-                        <td>
-                          {item.foto ? (
-                            <button
-                              type="button"
-                              className="pgj-doc-chip"
-                              onClick={() => setPhotoPreview({ src: item.foto, title: 'Foto Izin Keluar' })}
-                            >
-                              Lihat Foto
-                            </button>
-                          ) : (
-                            <div className="td-photo-placeholder">—</div>
-                          )}
-                        </td>
-                        <td>{formatTanggal(item.tanggal)}</td>
-                        <td>{item.jam}</td>
-                        <td><strong>{item.kembali}</strong></td>
-                        <td style={{ maxWidth: 240 }}>{item.alasan}</td>
-                        <td>
-                          <span
-                            className={`badge-pill ${
-                              item.status === 'Selesai' || item.status === 'Disetujui'
-                                ? 'badge-success'
-                                : 'badge-warning'
-                            }`}
+          <span className="badge-pill badge-muted">{activeList.length} Catatan</span>
+        </div>
+        <div className="card-body">
+          <div className="data-table-wrap">
+            {activeList.length === 0 ? (
+              <div className="empty-state">
+                <p>Belum ada data {activeTab === 'izin' ? 'izin keluar' : 'kunjungan kerja'}.</p>
+              </div>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Bukti</th>
+                    <th>Tanggal</th>
+                    <th>{activeTab === 'izin' ? 'Jam (Estimasi)' : 'Berangkat – Estimasi'}</th>
+                    <th>Realisasi Kembali</th>
+                    <th>{activeTab === 'izin' ? 'Alasan' : 'Tujuan'}</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeList.map(item => (
+                    <tr key={item.id}>
+                      <td>
+                        {item.foto ? (
+                          <button
+                            type="button"
+                            className="pgj-doc-chip"
+                            onClick={() => setPhotoPreview({ src: item.foto, title: activeTab === 'izin' ? 'Foto Izin Keluar' : 'Foto Kunjungan Kerja' })}
                           >
-                            {item.status}
-                          </span>
-                        </td>
-                        <td>
-                          {item.status !== 'Selesai' ? (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm"
-                              onClick={() => setReturnTarget({ type: 'izin', id: item.id })}
-                            >
-                              Kembali ke Kantor
-                            </button>
-                          ) : item.fotoKembali ? (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => setPhotoPreview({ src: item.fotoKembali, title: 'Foto Kembali ke Kantor' })}
-                            >
-                              Bukti Kembali
-                            </button>
-                          ) : (
-                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tercatat</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </section>
-      ) : (
-        <section className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Riwayat Kunjungan Kerja</h3>
-              <p className="card-subtitle">Pantau lokasi tujuan dan pencatatan jam kembali ke kantor</p>
-            </div>
-            <span className="badge-pill badge-muted">{kunjungan.length} Catatan</span>
-          </div>
-          <div className="card-body">
-            <div className="data-table-wrap">
-              {kunjungan.length === 0 ? (
-                <div className="empty-state">
-                  <p>Belum ada data kunjungan kerja.</p>
-                </div>
-              ) : (
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Bukti</th>
-                      <th>Tanggal</th>
-                      <th>Tujuan</th>
-                      <th>Berangkat</th>
-                      <th>Kembali</th>
-                      <th>Status</th>
-                      <th>Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {kunjungan.map(item => (
-                      <tr key={item.id}>
-                        <td>
-                          {item.foto ? (
-                            <button
-                              type="button"
-                              className="pgj-doc-chip"
-                              onClick={() => setPhotoPreview({ src: item.foto, title: 'Foto Kunjungan Kerja' })}
-                            >
-                              Lihat Foto
-                            </button>
-                          ) : (
-                            <div className="td-photo-placeholder">—</div>
-                          )}
-                        </td>
-                        <td>{formatTanggal(item.tanggal)}</td>
-                        <td style={{ maxWidth: 220 }}>{item.tujuan}</td>
-                        <td>{item.masuk}</td>
-                        <td><strong>{item.keluar}</strong></td>
-                        <td>
-                          <span
-                            className={`badge-pill ${
-                              item.status === 'Selesai' ? 'badge-success' : 'badge-info'
-                            }`}
+                            Lihat Foto
+                          </button>
+                        ) : (
+                          <div className="td-photo-placeholder">—</div>
+                        )}
+                      </td>
+                      <td>{formatTanggal(item.tanggal)}</td>
+                      <td>{item.jam}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                          <strong>{item.kembali}</strong>
+                          <OvertimeApprovalBadge item={item} />
+                        </div>
+                        {item.alasanTerlambat && (
+                          <div style={{ fontSize: '0.75rem', color: '#92400e', marginTop: 3 }}>
+                            Alasan telat: {item.alasanTerlambat}
+                          </div>
+                        )}
+                        {item.approvalStatus === 'Ditolak' && item.approvalNote && (
+                          <div style={{ fontSize: '0.75rem', color: '#b91c1c', marginTop: 2 }}>
+                            Catatan: {item.approvalNote}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ maxWidth: 240 }}>{item.alasan}</td>
+                      <td>
+                        <span
+                          className={`badge-pill ${
+                            item.status === 'Selesai' || item.status === 'Disetujui'
+                              ? 'badge-success'
+                              : 'badge-warning'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                      <td>
+                        {item.status !== 'Selesai' ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => setReturnTarget(item)}
                           >
-                            {item.status}
-                          </span>
-                        </td>
-                        <td>
-                          {item.status !== 'Selesai' ? (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm"
-                              onClick={() => setReturnTarget({ type: 'kunjungan', id: item.id })}
-                            >
-                              Kembali ke Kantor
-                            </button>
-                          ) : item.fotoKembali ? (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => setPhotoPreview({ src: item.fotoKembali, title: 'Foto Kembali ke Kantor' })}
-                            >
-                              Bukti Kembali
-                            </button>
-                          ) : (
-                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tercatat</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                            Kembali ke Kantor
+                          </button>
+                        ) : item.fotoKembali ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setPhotoPreview({ src: item.fotoKembali, title: 'Foto Kembali ke Kantor' })}
+                          >
+                            Bukti Kembali
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tercatat</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
-        </section>
-      )}
+        </div>
+      </section>
 
-      {/* Form Modal for Izin / Kunjungan */}
       <FormModal
         open={showForm}
         onClose={() => setShowForm(false)}
-        onSubmit={activeTab === 'izin' ? handleAddIzin : handleAddKunjungan}
+        onSubmit={data => handleAddMovement(activeTab === 'izin' ? 'izin_keluar' : 'kunjungan_kerja', data)}
         title={activeTab === 'izin' ? 'Ajukan Izin Keluar' : 'Tambah Kunjungan Kerja'}
-        subtitle="Lengkapi formulir dan ambil foto bukti melalui kamera"
+        subtitle="Lengkapi formulir beserta estimasi waktu kembali"
         fields={activeTab === 'izin' ? fieldsIzin : fieldsKunjungan}
         cameraLabel={activeTab === 'izin' ? 'Foto Bukti Izin Keluar' : 'Foto Lokasi Kunjungan'}
         submitLabel="Simpan Aktivitas"
       />
 
-      {/* Camera Modal for "Kembali ke Kantor" */}
-      <CameraModal
-        open={Boolean(returnTarget)}
+      <ReturnModal
+        target={returnTarget}
         onClose={() => setReturnTarget(null)}
-        onCapture={handleConfirmReturn}
-        title="Kembali ke Kantor (Jam Tercatat Otomatis)"
+        onConfirm={handleConfirmReturn}
       />
 
-      {/* Photo Preview Modal */}
       {photoPreview && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setPhotoPreview(null)}>
           <div className="modal-box">

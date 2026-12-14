@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DailyMovementController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PengajuanController;
+use App\Http\Controllers\PicController;
 use App\Http\Controllers\PimpinanController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\DB;
@@ -51,6 +53,18 @@ Route::post('/pengajuan', [PengajuanController::class, 'store']);
 Route::put('/pengajuan/{id}', [PengajuanController::class, 'update']);
 Route::delete('/pengajuan/{id}', [PengajuanController::class, 'destroy']);
 
+/* ================= PERGERAKAN HARIAN TIM ================= */
+Route::get('/pergerakan', [DailyMovementController::class, 'index']);
+Route::post('/pergerakan', [DailyMovementController::class, 'store']);
+Route::put('/pergerakan/{id}/kembali', [DailyMovementController::class, 'markReturned']);
+
+/* ================= APPROVAL & PENDAMPINGAN PIC ================= */
+Route::get('/pic/approvals', [PicController::class, 'approvals']);
+Route::put('/pic/pengajuan/{id}/decision', [PicController::class, 'decidePengajuan']);
+Route::put('/pic/wfa-requests/{id}/decision', [PicController::class, 'decideWfa']);
+Route::put('/pic/pergerakan/{id}/decision', [PicController::class, 'decidePergerakan']);
+Route::post('/pic/evaluasi', [PimpinanController::class, 'evaluasiStore']);
+
 /* ================= NOTIFIKASI ================= */
 Route::get('/notifications', [PimpinanController::class, 'notificationsIndex']);
 Route::put('/notifications/{id}/read', [PimpinanController::class, 'notificationsReadOne']);
@@ -65,12 +79,14 @@ Route::prefix('pimpinan')->group(function () {
     Route::put('/team/{id}', [PimpinanController::class, 'teamUpdate']);
     Route::put('/team/{id}/password', [PimpinanController::class, 'teamUpdatePassword']);
     Route::delete('/team/{id}', [PimpinanController::class, 'teamDestroy']);
+    Route::put('/team/{id}/pic', [PimpinanController::class, 'assignPic']);
 
     Route::get('/presensi', [PimpinanController::class, 'presensiIndex']);
     Route::get('/wfa-requests', [PimpinanController::class, 'wfaIndex']);
     Route::put('/wfa-requests/{id}/decision', [PimpinanController::class, 'wfaDecision']);
 
     Route::get('/pergerakan', [PimpinanController::class, 'pergerakanIndex']);
+    Route::put('/pergerakan/{id}/decision', [PimpinanController::class, 'pergerakanDecision']);
 
     Route::get('/pengajuan', [PimpinanController::class, 'pengajuanIndex']);
     Route::put('/pengajuan/{id}/decision', [PimpinanController::class, 'pengajuanDecision']);
@@ -84,6 +100,10 @@ Route::prefix('pimpinan')->group(function () {
     Route::post('/divisions', [PimpinanController::class, 'divisionsStore']);
     Route::put('/divisions/{id}', [PimpinanController::class, 'divisionsUpdate']);
     Route::delete('/divisions/{id}', [PimpinanController::class, 'divisionsDestroy']);
+
+    Route::get('/roles', [PimpinanController::class, 'rolesIndex']);
+    Route::post('/roles', [PimpinanController::class, 'rolesStore']);
+    Route::delete('/roles/{id}', [PimpinanController::class, 'rolesDestroy']);
 
     Route::get('/pengaturan', [PimpinanController::class, 'settingsShow']);
     Route::put('/pengaturan', [PimpinanController::class, 'settingsUpdate']);

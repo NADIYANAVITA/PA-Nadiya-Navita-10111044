@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmModal from './ConfirmModal';
+import DocumentPreviewModal from './DocumentPreviewModal';
+import { getJakartaTodayISO } from './utils/workConfig';
 import {
   createPengajuanApi,
   deletePengajuanApi,
@@ -22,8 +24,6 @@ function normalizePengajuanItem(r) {
     jenis: r.jenis,
     tanggalMulai: r.tanggal_mulai || r.tanggalMulai,
     tanggalSelesai: r.tanggal_selesai || r.tanggalSelesai,
-    jamMulai: r.jam_mulai || r.jamMulai || '',
-    jamSelesai: r.jam_selesai || r.jamSelesai || '',
     alasan: r.alasan || '',
     dokumen: r.dokumen || null,
     status: r.status || 'Menunggu',
@@ -130,7 +130,7 @@ function getJenisTone(jenis) {
 
 export default function PengajuanPage() {
   const fileRef = useRef(null);
-  const [todayISO] = useState(() => new Date().toISOString().slice(0, 10));
+  const [todayISO] = useState(() => getJakartaTodayISO());
 
   const [list, setList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -147,8 +147,6 @@ export default function PengajuanPage() {
     jenis: 'Cuti',
     tanggalMulai: todayISO,
     tanggalSelesai: todayISO,
-    jamMulai: '08:00',
-    jamSelesai: '17:00',
     alasan: '',
     dokumen: null,
   });
@@ -202,24 +200,34 @@ export default function PengajuanPage() {
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setFeedback({ type: 'error', text: 'Ukuran dokumen maksimal 5 MB.' });
+      return;
+    }
     const sizeKB = Math.max(1, Math.round(file.size / 1024));
     const sizeLabel = sizeKB >= 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`;
 
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setForm(prev => ({
-          ...prev,
-          dokumen: { name: file.name, size: sizeLabel, type: file.type, dataUrl: reader.result },
-        }));
-      };
-      reader.readAsDataURL(file);
-    } else {
+    let mimeType = file.type;
+    const lowerName = file.name.toLowerCase();
+    if (!mimeType) {
+      if (lowerName.endsWith('.pdf')) mimeType = 'application/pdf';
+      else if (lowerName.endsWith('.docx')) mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      else if (lowerName.endsWith('.doc')) mimeType = 'application/msword';
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
       setForm(prev => ({
         ...prev,
-        dokumen: { name: file.name, size: sizeLabel, type: file.type, dataUrl: null },
+        dokumen: {
+          name: file.name,
+          size: sizeLabel,
+          type: mimeType || 'application/octet-stream',
+          dataUrl: reader.result,
+        },
       }));
-    }
+    };
+    reader.readAsDataURL(file);
   };
 
   const resetForm = () => {
@@ -227,8 +235,6 @@ export default function PengajuanPage() {
       jenis: 'Cuti',
       tanggalMulai: todayISO,
       tanggalSelesai: todayISO,
-      jamMulai: '08:00',
-      jamSelesai: '17:00',
       alasan: '',
       dokumen: null,
     });
@@ -242,8 +248,6 @@ export default function PengajuanPage() {
       jenis: item.jenis,
       tanggalMulai: item.tanggalMulai,
       tanggalSelesai: item.tanggalSelesai,
-      jamMulai: item.jamMulai || '08:00',
-      jamSelesai: item.jamSelesai || '17:00',
       alasan: item.alasan,
       dokumen: item.dokumen || null,
     });
@@ -271,8 +275,6 @@ export default function PengajuanPage() {
       jenis: form.jenis,
       tanggal_mulai: form.tanggalMulai,
       tanggal_selesai: form.tanggalSelesai,
-      jam_mulai: form.jamMulai || null,
-      jam_selesai: form.jamSelesai || null,
       alasan: form.alasan.trim(),
       dokumen: form.dokumen,
       remove_dokumen: editingId ? !form.dokumen : false,
@@ -436,30 +438,6 @@ export default function PengajuanPage() {
               <div className="pgj-duration-box">
                 <span className="lbl">Durasi</span>
                 <span className="val">{durationDays} Hari</span>
-              </div>
-            </div>
-
-            <div className="pgj-date-row">
-              <div className="profile-form-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="pgj-jam-start">Dari Jam</label>
-                <input
-                  id="pgj-jam-start"
-                  className="profile-input"
-                  type="time"
-                  value={form.jamMulai}
-                  onChange={e => setForm(prev => ({ ...prev, jamMulai: e.target.value }))}
-                />
-              </div>
-
-              <div className="profile-form-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="pgj-jam-end">Sampai Jam</label>
-                <input
-                  id="pgj-jam-end"
-                  className="profile-input"
-                  type="time"
-                  value={form.jamSelesai}
-                  onChange={e => setForm(prev => ({ ...prev, jamSelesai: e.target.value }))}
-                />
               </div>
             </div>
 
@@ -638,7 +616,7 @@ export default function PengajuanPage() {
                         >
                           Lihat Detail
                         </button>
-                        {item.status === 'Menunggu' && (
+                        {['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(item.status) && (
                           <>
                             <button
                               type="button"
@@ -725,11 +703,23 @@ export default function PengajuanPage() {
             <div style={{ marginTop: 14 }}>
               <p style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: 6 }}>Dokumen Pendukung:</p>
               {detailItem.dokumen ? (
-                detailItem.dokumen.dataUrl ? (
+                detailItem.dokumen.type?.startsWith('image/') && detailItem.dokumen.dataUrl ? (
                   <img src={detailItem.dokumen.dataUrl} alt={detailItem.dokumen.name} className="preview-img" />
                 ) : (
                   <div className="pgj-doc-placeholder" style={{ padding: '18px 16px' }}>
                     <p>File terlampir: <strong>{detailItem.dokumen.name}</strong> ({detailItem.dokumen.size})</p>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ marginTop: 8 }}
+                      onClick={() => {
+                        const docToPreview = detailItem.dokumen;
+                        setDetailItem(null);
+                        setPreviewDoc(docToPreview);
+                      }}
+                    >
+                      Lihat / Preview Dokumen
+                    </button>
                   </div>
                 )
               ) : (
@@ -747,46 +737,7 @@ export default function PengajuanPage() {
       )}
 
       {/* Document Preview Modal */}
-      {previewDoc && (
-        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setPreviewDoc(null)}>
-          <div className="modal-box">
-            <button type="button" className="modal-close" onClick={() => setPreviewDoc(null)}>✕</button>
-            <h3 className="modal-title">Dokumen Pendukung</h3>
-            <p className="modal-subtitle">{previewDoc.name} ({previewDoc.size})</p>
-            {previewDoc.dataUrl ? (
-              previewDoc.type?.startsWith('image/') ? (
-                <img src={previewDoc.dataUrl} alt={previewDoc.name} className="preview-img" />
-              ) : previewDoc.type === 'application/pdf' ? (
-                <iframe
-                  src={previewDoc.dataUrl}
-                  title={previewDoc.name}
-                  style={{ width: '100%', height: '65vh', border: '1px solid #e2e8f0', borderRadius: 8 }}
-                />
-              ) : (
-                <div className="pgj-doc-placeholder">
-                  <p>File terlampir: <strong>{previewDoc.name}</strong></p>
-                  <a href={previewDoc.dataUrl} download={previewDoc.name} className="btn btn-primary" style={{ marginTop: 8 }}>
-                    Unduh Dokumen
-                  </a>
-                </div>
-              )
-            ) : (
-              <div className="pgj-doc-placeholder">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                </svg>
-                <p>File terlampir: <strong>{previewDoc.name}</strong></p>
-              </div>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setPreviewDoc(null)}>
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
 
       <ConfirmModal
         open={Boolean(confirmCancelItem)}

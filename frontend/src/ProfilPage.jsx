@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { changePasswordApi } from './services/api';
+import AccountQrCard from './AccountQrCard';
 
 const EyeIcon = ({ open }) =>
   open ? (
@@ -417,6 +418,18 @@ export default function ProfilPage({ profile, onSaveProfile, onBackHome }) {
             </div>
           )}
         </form>
+      </section>
+
+      <section className="card" style={{ marginTop: 20 }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">QR Code Absensi Akun</h3>
+            <p className="card-subtitle">Unduh atau scan QR Code ini pada halaman Absensi untuk melakukan presensi</p>
+          </div>
+        </div>
+        <div className="card-body">
+          <AccountQrCard user={profile} />
+        </div>
       </section>
     </div>
   );

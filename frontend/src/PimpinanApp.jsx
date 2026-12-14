@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import AccountQrCard from './AccountQrCard';
 import ConfirmModal from './ConfirmModal';
+import DocumentPreviewModal from './DocumentPreviewModal';
 import ProfilPage from './ProfilPage';
 import logoInit from './assets/logo-init.webp';
 import {
   createDivisionApi,
+  createRoleApi,
   createTeamApi,
   decidePengajuanApi,
+  decidePimpinanPergerakanApi,
   decideWfaRequestApi,
   deleteDivisionApi,
+  deleteRoleApi,
   deleteTeamApi,
   fetchDivisionsApi,
   fetchNotificationsApi,
@@ -17,6 +22,7 @@ import {
   fetchPimpinanPengajuanApi,
   fetchPimpinanPergerakanApi,
   fetchPimpinanPresensiApi,
+  fetchRolesApi,
   fetchSettingsApi,
   fetchTeamApi,
   fetchWfaRequestsApi,
@@ -25,6 +31,7 @@ import {
   updateDivisionApi,
   updateSettingsApi,
   updateTeamApi,
+  assignPicApi,
 } from './services/api';
 import {
   DEFAULT_DIVISIONS,
@@ -32,6 +39,8 @@ import {
   PIMPINAN_NOTIF_STORAGE_KEY,
   TEAM_STORAGE_KEY,
   evaluateClockOutStatus,
+  formatJakartaTopbarClock,
+  getJakartaTodayISO,
   getScheduleForDate,
   isMarketingScopeMember,
   loadCachedDivisions,
@@ -46,6 +55,7 @@ import './App.css';
 
 const EVAL_STORAGE_KEY = 'sihadir_evaluations_v1';
 const WFA_REQUESTS_KEY = 'sihadir_wfa_requests_v1';
+const PENGAJUAN_STORAGE_KEY = 'sihadir_pimpinan_pengajuan_v1';
 
 const INDICATORS = [
   { key: 'kedisiplinan', label: 'Kedisiplinan Kehadiran', tone: 'mint' },
@@ -118,7 +128,7 @@ const DEFAULT_TEAM = [
   },
 ];
 
-const TODAY_ISO = new Date().toISOString().slice(0, 10);
+const TODAY_ISO = getJakartaTodayISO();
 
 const DEFAULT_PRESENSI = [
   {
@@ -628,6 +638,7 @@ export default function PimpinanApp({ user, onLogout }) {
   const [divisionToDelete, setDivisionToDelete] = useState(null);
 
   const [teamList, setTeamList] = useState(() => readStorageJson(TEAM_STORAGE_KEY, DEFAULT_TEAM));
+  const [picOptions, setPicOptions] = useState([]);
   const [teamSearch, setTeamSearch] = useState('');
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
@@ -640,38 +651,48 @@ export default function PimpinanApp({ user, onLogout }) {
     phone: '',
     nip: '',
     alamat: '',
+    role: 'Tim',
+    is_active: true,
+    pic_id: '',
     password: '',
     password_confirmation: '',
   });
+  const [rolesList, setRolesList] = useState([
+    { id: 1, name: 'Tim' },
+    { id: 2, name: 'Pimpinan' },
+    { id: 3, name: 'Direktur' },
+  ]);
+  const [newRoleName, setNewRoleName] = useState('');
+  const [showAddRole, setShowAddRole] = useState(false);
   const [memberFormError, setMemberFormError] = useState('');
   const [nipManuallyEdited, setNipManuallyEdited] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState(null);
   const [detailModal, setDetailModal] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
 
-  const [presensiList, setPresensiList] = useState(DEFAULT_PRESENSI);
+  const [presensiList, setPresensiList] = useState([]);
   const [presensiFilter, setPresensiFilter] = useState('Semua');
   const [presensiSearch, setPresensiSearch] = useState('');
 
-  const [wfaRequests, setWfaRequests] = useState(() => {
-    const cached = readStorageJson(WFA_REQUESTS_KEY, null);
-    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_WFA_REQUESTS;
-  });
+  const [wfaRequests, setWfaRequests] = useState([]);
   const [wfaFilter, setWfaFilter] = useState('Semua');
   const [rejectWfaTarget, setRejectWfaTarget] = useState(null);
   const [rejectWfaReason, setRejectWfaReason] = useState('');
   const [rejectWfaError, setRejectWfaError] = useState('');
 
-  const [pergerakanList, setPergerakanList] = useState(DEFAULT_PERGERAKAN);
+  const [pergerakanList, setPergerakanList] = useState([]);
   const [pergerakanFilter, setPergerakanFilter] = useState('Semua');
+  const [rejectPergerakanTarget, setRejectPergerakanTarget] = useState(null);
+  const [rejectPergerakanReason, setRejectPergerakanReason] = useState('');
+  const [rejectPergerakanError, setRejectPergerakanError] = useState('');
 
-  const [pengajuanList, setPengajuanList] = useState(DEFAULT_PENGAJUAN);
+  const [pengajuanList, setPengajuanList] = useState([]);
   const [pengajuanFilter, setPengajuanFilter] = useState('Semua');
   const [rejectModalTarget, setRejectModalTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
 
-  const [laporanList, setLaporanList] = useState(DEFAULT_LAPORAN);
+  const [laporanList, setLaporanList] = useState([]);
   const [laporanDate, setLaporanDate] = useState('');
   const [laporanMemberFilter, setLaporanMemberFilter] = useState('Semua');
 
@@ -679,11 +700,6 @@ export default function PimpinanApp({ user, onLogout }) {
   const [evalForm, setEvalForm] = useState({
     user_id: String(DEFAULT_TEAM[0].id),
     periode: 'Desember 2026',
-    kedisiplinan: 5,
-    kesesuaian: 4,
-    penyelesaian: 4,
-    inisiatif: 4,
-    laporan: 5,
     catatan: '',
     peningkatan: '',
   });
@@ -737,6 +753,7 @@ export default function PimpinanApp({ user, onLogout }) {
         }
         if (teamRes.status === 'fulfilled' && Array.isArray(teamRes.value?.members)) {
           setTeamList(teamRes.value.members);
+          setPicOptions(teamRes.value.pic_options || []);
           if (!isMarketingDirector) {
             writeStorageJson(TEAM_STORAGE_KEY, teamRes.value.members);
           }
@@ -755,6 +772,12 @@ export default function PimpinanApp({ user, onLogout }) {
         }
         if (pgjRes.status === 'fulfilled' && Array.isArray(pgjRes.value?.requests)) {
           setPengajuanList(pgjRes.value.requests);
+          if (!isMarketingDirector) {
+            writeStorageJson(PENGAJUAN_STORAGE_KEY, pgjRes.value.requests);
+          }
+        } else {
+          const cachedPgj = readStorageJson(PENGAJUAN_STORAGE_KEY, null);
+          if (Array.isArray(cachedPgj)) setPengajuanList(cachedPgj);
         }
         if (lapRes.status === 'fulfilled' && Array.isArray(lapRes.value?.reports)) {
           setLaporanList(lapRes.value.reports);
@@ -832,7 +855,8 @@ export default function PimpinanApp({ user, onLogout }) {
   );
 
   const derivedStats = useMemo(() => {
-    const waitingCount = scopedPengajuan.filter(p => p.status === 'Menunggu').length;
+    const waitingStatuses = ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'];
+    const waitingCount = scopedPengajuan.filter(p => waitingStatuses.includes(p.status)).length;
     const waitingWfaCount = scopedWfaRequests.filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
     const activeMvCount = scopedPergerakan.filter(m => m.status === 'Berlangsung' || m.status === 'Di Luar Kantor').length;
     return {
@@ -883,14 +907,12 @@ export default function PimpinanApp({ user, onLogout }) {
   );
 
   const initials = getInitials(profile.name);
-  const [dateStr] = useState(() =>
-    new Date().toLocaleDateString('id-ID', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    })
-  );
+  const [dateStr, setDateStr] = useState(() => formatJakartaTopbarClock());
+
+  useEffect(() => {
+    const id = setInterval(() => setDateStr(formatJakartaTopbarClock()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const selectMenu = (id) => {
     setActiveMenu(id);
@@ -1045,10 +1067,40 @@ export default function PimpinanApp({ user, onLogout }) {
       phone: '',
       nip: generateNextNip(teamList, defaultDiv),
       alamat: '',
+      role: 'Tim',
+      is_active: true,
+      pic_id: '',
       password: '',
       password_confirmation: '',
     });
     setMemberModalOpen(true);
+  };
+
+  useEffect(() => {
+    fetchRolesApi()
+      .then(res => {
+        if (Array.isArray(res?.roles) && res.roles.length > 0) {
+          setRolesList(res.roles);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleAddRole = async () => {
+    const trimmed = newRoleName.trim();
+    if (!trimmed) return;
+    try {
+      const res = await createRoleApi({ name: trimmed });
+      if (res?.role) {
+        setRolesList(prev => [...prev, res.role]);
+        setMemberForm(prev => ({ ...prev, role: res.role.name }));
+        setNewRoleName('');
+        setShowAddRole(false);
+        notifyToast(`Role "${res.role.name}" berhasil ditambahkan.`);
+      }
+    } catch (err) {
+      notifyToast(err.message || 'Gagal menambahkan role.');
+    }
   };
 
   const openEditMember = (member) => {
@@ -1064,12 +1116,16 @@ export default function PimpinanApp({ user, onLogout }) {
       phone: member.phone || '',
       nip: member.nip || generateNextNip(teamList, member.divisi || ''),
       alamat: member.alamat || '',
+      role: member.role || 'Tim',
+      is_active: member.is_active !== undefined ? Boolean(member.is_active) : true,
+      pic_id: member.pic_id ? String(member.pic_id) : '',
       password: '',
       password_confirmation: '',
     });
     setMemberModalOpen(true);
   };
 
+  
   const handleSaveMember = async (e) => {
     e.preventDefault();
     setMemberFormError('');
@@ -1105,37 +1161,60 @@ export default function PimpinanApp({ user, onLogout }) {
       phone: memberForm.phone.trim(),
       nip: memberForm.nip.trim(),
       alamat: memberForm.alamat.trim(),
+      role: memberForm.role || 'Tim',
+      is_active: Boolean(memberForm.is_active),
+      pic_id: memberForm.pic_id ? Number(memberForm.pic_id) : null,
       ...(!editingMember ? { password: memberForm.password } : {}),
     };
+
+    const selectedPicObj = picOptions.find(p => String(p.id) === String(memberForm.pic_id));
 
     try {
       if (editingMember) {
         const res = await updateTeamApi(editingMember.id, payload);
-        const updatedMember = res.member || { ...editingMember, ...payload };
-        const nextList = teamList.map(m => (m.id === editingMember.id ? updatedMember : m));
+        const updatedMember = {
+          ...(res.member || { ...editingMember, ...payload }),
+          nip: res.member?.nip || payload.nip || editingMember.nip,
+          pic_id: res.member?.pic_id ?? payload.pic_id,
+          pic_name: res.member?.pic_name || selectedPicObj?.name || null,
+        };
+        const nextList = teamList.map(m =>
+          m.id === editingMember.id ? updatedMember : m
+        );
         setTeamList(nextList);
         writeStorageJson(TEAM_STORAGE_KEY, nextList);
         notifyToast('Data anggota tim berhasil diperbarui.');
       } else {
         const res = await createTeamApi(payload);
-        const created = res.member || { id: Date.now(), role: 'Tim', ...payload };
+        const createdRaw = res.member || { id: Date.now(), role: 'Tim', ...payload };
+        const created = {
+          ...createdRaw,
+          nip: createdRaw.nip || payload.nip,
+          pic_id: createdRaw.pic_id ?? payload.pic_id,
+          pic_name: createdRaw.pic_name || selectedPicObj?.name || null,
+        };
         const storedRecord = { ...created, password: memberForm.password };
         const nextList = [...teamList, storedRecord];
         setTeamList(nextList);
         writeStorageJson(TEAM_STORAGE_KEY, nextList);
+
         if (memberForm.password && created.email) {
           const pwMap = readStorageJson('sihadir_account_passwords_v1', {});
           pwMap[created.email.toLowerCase()] = memberForm.password;
           writeStorageJson('sihadir_account_passwords_v1', pwMap);
         }
+
         notifyToast('Anggota tim baru berhasil ditambahkan.');
       }
+
       setMemberModalOpen(false);
     } catch (err) {
       if (err instanceof TypeError) {
         if (editingMember) {
           const updatedMember = { ...editingMember, ...payload };
-          const nextList = teamList.map(m => (m.id === editingMember.id ? updatedMember : m));
+          const nextList = teamList.map(m =>
+            m.id === editingMember.id ? updatedMember : m
+          );
           setTeamList(nextList);
           writeStorageJson(TEAM_STORAGE_KEY, nextList);
           notifyToast('Data anggota tim diperbarui (mode lokal).');
@@ -1148,19 +1227,52 @@ export default function PimpinanApp({ user, onLogout }) {
           const nextList = [...teamList, created];
           setTeamList(nextList);
           writeStorageJson(TEAM_STORAGE_KEY, nextList);
+
           if (memberForm.password && created.email) {
             const pwMap = readStorageJson('sihadir_account_passwords_v1', {});
             pwMap[created.email.toLowerCase()] = memberForm.password;
             writeStorageJson('sihadir_account_passwords_v1', pwMap);
           }
+
           notifyToast('Anggota tim ditambahkan (mode lokal).');
         }
+
         setMemberModalOpen(false);
       } else {
         setMemberFormError(err.message || 'Gagal menyimpan data tim.');
       }
     }
   };
+
+  const handleAssignPic = async (member, picId) => {
+    if (!picId) return;
+
+    try {
+      const res = await assignPicApi(member.id, Number(picId));
+
+      const selectedPic = picOptions.find(
+        pic => Number(pic.id) === Number(picId)
+      );
+
+      const updatedMember = {
+        ...member,
+        pic_id: Number(picId),
+        pic_name: res.pic?.name || selectedPic?.name || '',
+      };
+
+      const nextList = teamList.map(m =>
+        m.id === member.id ? updatedMember : m
+      );
+
+      setTeamList(nextList);
+      writeStorageJson(TEAM_STORAGE_KEY, nextList);
+
+      notifyToast('PIC berhasil ditentukan.');
+    } catch (err) {
+      notifyToast(err.message || 'Gagal menentukan PIC.');
+    }
+  };
+
 
   const handleConfirmDeleteMember = async () => {
     if (!memberToDelete) return;
@@ -1375,6 +1487,56 @@ export default function PimpinanApp({ user, onLogout }) {
     setRejectReason('');
   };
 
+  /* ================= HANDLERS: APPROVAL PERGERAKAN MELEBIHI ESTIMASI ================= */
+  const handleApprovePergerakan = async (item) => {
+    try {
+      const res = await decidePimpinanPergerakanApi(item.id, {
+        approval_status: 'Disetujui',
+        approved_by: `${profile.name} (${profile.jabatan})`,
+      });
+      setPergerakanList(prev =>
+        prev.map(m =>
+          m.id === item.id
+            ? { ...m, approval_status: 'Disetujui', approved_by: res.approved_by || profile.name, approval_note: null }
+            : m
+        )
+      );
+      notifyToast(`Pergerakan milik ${item.name} disetujui.`);
+    } catch (err) {
+      notifyToast(err.message || 'Gagal menyetujui pergerakan.');
+    }
+  };
+
+  const handleSubmitRejectPergerakan = async (e) => {
+    e.preventDefault();
+    if (!rejectPergerakanTarget) return;
+    const reason = rejectPergerakanReason.trim();
+    if (!reason) {
+      setRejectPergerakanError('Alasan penolakan wajib diisi.');
+      return;
+    }
+    try {
+      const res = await decidePimpinanPergerakanApi(rejectPergerakanTarget.id, {
+        approval_status: 'Ditolak',
+        approval_note: reason,
+        approved_by: `${profile.name} (${profile.jabatan})`,
+      });
+      setPergerakanList(prev =>
+        prev.map(m =>
+          m.id === rejectPergerakanTarget.id
+            ? { ...m, approval_status: 'Ditolak', approval_note: reason, approved_by: res.approved_by || profile.name }
+            : m
+        )
+      );
+      notifyToast(`Pergerakan milik ${rejectPergerakanTarget.name} ditolak.`);
+      setRejectPergerakanTarget(null);
+      setRejectPergerakanReason('');
+      setRejectPergerakanError('');
+    } catch (err) {
+      setRejectPergerakanError(err.message || 'Gagal menolak pergerakan.');
+    }
+  };
+
   /* ================= HANDLERS: EVALUASI TIM ================= */
   const handleSubmitEvaluation = async (e) => {
     e.preventDefault();
@@ -1386,19 +1548,10 @@ export default function PimpinanApp({ user, onLogout }) {
     const payload = {
       user_id: Number(targetMember?.id || evalForm.user_id),
       periode: evalForm.periode.trim() || settings.periode_evaluasi,
-      kedisiplinan: Number(evalForm.kedisiplinan),
-      kesesuaian: Number(evalForm.kesesuaian),
-      penyelesaian: Number(evalForm.penyelesaian),
-      inisiatif: Number(evalForm.inisiatif),
-      laporan: Number(evalForm.laporan),
       catatan: evalForm.catatan.trim(),
       peningkatan: evalForm.peningkatan.trim(),
       evaluator_name: `${profile.name} (${profile.jabatan})`,
     };
-
-    const avgVal = (
-      (payload.kedisiplinan + payload.kesesuaian + payload.penyelesaian + payload.inisiatif + payload.laporan) / 5
-    ).toFixed(1);
 
     let savedEval = {
       id: Date.now(),
@@ -1409,13 +1562,6 @@ export default function PimpinanApp({ user, onLogout }) {
       periode: payload.periode,
       tanggal: TODAY_ISO,
       evaluator: payload.evaluator_name,
-      scores: {
-        kedisiplinan: payload.kedisiplinan,
-        kesesuaian: payload.kesesuaian,
-        penyelesaian: payload.penyelesaian,
-        inisiatif: payload.inisiatif,
-        laporan: payload.laporan,
-      },
       catatan: payload.catatan,
       peningkatan: payload.peningkatan,
     };
@@ -1441,13 +1587,13 @@ export default function PimpinanApp({ user, onLogout }) {
       email: savedEval.email,
       tipe: 'evaluasi',
       judul: `Evaluasi Kinerja ${savedEval.periode}`,
-      pesan: `${profile.name} (${profile.jabatan}) memberikan penilaian baru (rata-rata ${avgVal}/5).`,
+      pesan: `${profile.name} (${profile.jabatan}) memberikan catatan evaluasi baru untuk periode ${savedEval.periode}.`,
       detail: `${savedEval.catatan}${savedEval.peningkatan ? ` · Fokus peningkatan: ${savedEval.peningkatan}` : ''}`,
       target_link: 'Evaluasi',
     });
 
     setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
-    notifyToast(`Evaluasi untuk ${savedEval.name} berhasil dikirim.`);
+    notifyToast(`Catatan evaluasi untuk ${savedEval.name} berhasil dikirim.`);
   };
 
   /* ================= HANDLERS: PENGATURAN ================= */
@@ -1526,6 +1672,9 @@ export default function PimpinanApp({ user, onLogout }) {
 
   const filteredPengajuan = useMemo(() => {
     if (pengajuanFilter === 'Semua') return scopedPengajuan;
+    if (pengajuanFilter === 'Menunggu') {
+      return scopedPengajuan.filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status));
+    }
     return scopedPengajuan.filter(p => p.status === pengajuanFilter);
   }, [pengajuanFilter, scopedPengajuan]);
 
@@ -1543,11 +1692,6 @@ export default function PimpinanApp({ user, onLogout }) {
     proses: filteredLaporan.filter(l => l.status === 'Dalam Proses').length,
     belum: filteredLaporan.filter(l => l.status === 'Belum Selesai').length,
   }), [filteredLaporan]);
-
-  const evalPreviewAvg = useMemo(() => {
-    const vals = INDICATORS.map(ind => Number(evalForm[ind.key]) || 0);
-    return (vals.reduce((sum, n) => sum + n, 0) / INDICATORS.length).toFixed(1);
-  }, [evalForm]);
 
   const activeEvalMemberId = useMemo(() => {
     if (scopedTeam.some(m => String(m.id) === String(evalForm.user_id))) {
@@ -1859,6 +2003,8 @@ export default function PimpinanApp({ user, onLogout }) {
                         <th>Anggota Tim</th>
                         <th>Divisi &amp; Jabatan</th>
                         <th>ID / Kode Tim</th>
+                        <th>Role</th>
+                        <th>Status</th>
                         <th>Kontak</th>
                         <th>Aksi</th>
                       </tr>
@@ -1866,7 +2012,7 @@ export default function PimpinanApp({ user, onLogout }) {
                     <tbody>
                       {filteredTeam.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="pim-empty-cell">Data anggota tim tidak ditemukan.</td>
+                          <td colSpan={7} className="pim-empty-cell">Data anggota tim tidak ditemukan.</td>
                         </tr>
                       ) : (
                         filteredTeam.map(m => (
@@ -1887,8 +2033,19 @@ export default function PimpinanApp({ user, onLogout }) {
                             <td>
                               <span className="pim-pill pim-pill-lavender">{m.divisi || '—'}</span>
                               <div className="pim-muted" style={{ fontSize: '0.78rem', marginTop: 4 }}>{m.jabatan || '—'}</div>
+                              {m.pic_name && (
+                                <div className="pim-muted" style={{ fontSize: '0.74rem', marginTop: 2, color: '#4f46e5' }}>
+                                  PIC: {m.pic_name}
+                                </div>
+                              )}
                             </td>
                             <td>{m.nip || '—'}</td>
+                            <td><span className="pim-pill pim-pill-sky">{m.role || 'Tim'}</span></td>
+                            <td>
+                              <span className={`pim-pill ${m.is_active === false ? 'pim-pill-danger' : 'pim-pill-success'}`}>
+                                {m.is_active === false ? 'Tidak Aktif' : 'Aktif'}
+                              </span>
+                            </td>
                             <td>{m.phone || '—'}</td>
                             <td>
                               <div className="pim-actions-row">
@@ -2201,7 +2358,13 @@ export default function PimpinanApp({ user, onLogout }) {
                           <td colSpan={6} className="pim-empty-cell">Tidak ada aktivitas pergerakan sesuai filter.</td>
                         </tr>
                       ) : (
-                        filteredPergerakan.map(m => (
+                        filteredPergerakan.map(m => {
+                          const isOvertime = Boolean(
+                            m.melebihi_estimasi ||
+                            (m.jam_kembali && m.jam_kembali !== '—' && m.jam_selesai && m.jam_selesai !== '—' && m.jam_kembali > m.jam_selesai)
+                          );
+                          const appStatus = m.approval_status || (isOvertime ? 'Menunggu' : null);
+                          return (
                           <tr key={m.id}>
                             <td>
                               <strong>{m.name}</strong>
@@ -2214,11 +2377,34 @@ export default function PimpinanApp({ user, onLogout }) {
                             </td>
                             <td>
                               <div>Keluar: {m.jam_mulai} – {m.jam_selesai}</div>
-                              <div className="pim-muted" style={{ fontSize: '0.78rem' }}>
-                                Kembali ke kantor: <strong>{m.jam_kembali || 'Belum kembali'}</strong>
+                              <div className="pim-muted" style={{ fontSize: '0.78rem', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                                <span>Kembali: <strong>{m.jam_kembali || 'Belum kembali'}</strong></span>
+                                {isOvertime && appStatus === 'Disetujui' && (
+                                  <span className="pim-pill pim-pill-success" style={{ fontSize: '0.7rem' }}>✓ Di-ACC</span>
+                                )}
+                                {isOvertime && appStatus === 'Ditolak' && (
+                                  <span className="pim-pill pim-pill-danger" style={{ fontSize: '0.7rem', fontWeight: 700 }}>⚠ Tidak Di-ACC</span>
+                                )}
+                                {isOvertime && (!appStatus || appStatus === 'Menunggu') && (
+                                  <span className="pim-pill" style={{ fontSize: '0.7rem', fontWeight: 700, background: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b' }}>
+                                    ⚠ Butuh ACC
+                                  </span>
+                                )}
                               </div>
                             </td>
-                            <td>{m.tujuan_alasan}</td>
+                            <td>
+                              <div>{m.tujuan_alasan}</div>
+                              {m.alasan_terlambat && (
+                                <div className="pim-muted" style={{ fontSize: '0.76rem', color: '#92400e', marginTop: 4 }}>
+                                  Alasan telat: {m.alasan_terlambat}
+                                </div>
+                              )}
+                              {appStatus === 'Ditolak' && m.approval_note && (
+                                <div className="pim-reason-box" style={{ marginTop: 4 }}>
+                                  Catatan penolakan: {m.approval_note}
+                                </div>
+                              )}
+                            </td>
                             <td>
                               <span className={statusPillClass(m.status)}>{m.status}</span>
                             </td>
@@ -2242,10 +2428,33 @@ export default function PimpinanApp({ user, onLogout }) {
                                 >
                                   Aktivitas
                                 </button>
+                                {isOvertime && (!appStatus || appStatus === 'Menunggu') && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="pim-btn-approve"
+                                      onClick={() => handleApprovePergerakan(m)}
+                                    >
+                                      Setujui
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="pim-btn-reject"
+                                      onClick={() => {
+                                        setRejectPergerakanTarget(m);
+                                        setRejectPergerakanReason('');
+                                        setRejectPergerakanError('');
+                                      }}
+                                    >
+                                      Tolak
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </td>
                           </tr>
-                        ))
+                        );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -2273,7 +2482,9 @@ export default function PimpinanApp({ user, onLogout }) {
                     {['Semua', 'Menunggu', 'Disetujui', 'Ditolak'].map(tab => {
                       const count = tab === 'Semua'
                         ? scopedPengajuan.length
-                        : scopedPengajuan.filter(p => p.status === tab).length;
+                        : tab === 'Menunggu'
+                          ? scopedPengajuan.filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length
+                          : scopedPengajuan.filter(p => p.status === tab).length;
                       return (
                         <button
                           key={tab}
@@ -2298,11 +2509,13 @@ export default function PimpinanApp({ user, onLogout }) {
                           <div className="pim-row-head">
                             <strong>{item.name}</strong>
                             <span className="pim-pill pim-pill-sky">{item.jenis}</span>
+                            {item.pic_name && (
+                              <span className="pim-pill pim-pill-lavender">PIC: {item.pic_name}</span>
+                            )}
                             <span className={statusPillClass(item.status)}>{item.status}</span>
                           </div>
                           <div className="pim-subline">
                             {item.divisi} · {item.tanggal_mulai} s.d. {item.tanggal_selesai}
-                            {item.jam_mulai && item.jam_selesai ? ` · ${item.jam_mulai}–${item.jam_selesai} WIB` : ''}
                           </div>
                           <p className="pim-desc">{item.alasan}</p>
                           {item.dokumen && (
@@ -2348,7 +2561,7 @@ export default function PimpinanApp({ user, onLogout }) {
                               Lampiran
                             </button>
                           )}
-                          {item.status === 'Menunggu' && (
+                          {['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(item.status) && (
                             <>
                               <button
                                 type="button"
@@ -2492,10 +2705,10 @@ export default function PimpinanApp({ user, onLogout }) {
                 <div className="card">
                   <div className="card-head">
                     <div>
-                      <h3>Form Penilaian Kinerja Tim</h3>
-                      <div className="card-subtitle">Notifikasi &amp; hasil penilaian otomatis dikirim langsung ke akun anggota tim</div>
+                      <h3>Form Catatan Evaluasi Tim</h3>
+                      <div className="card-subtitle">Catatan evaluasi &amp; umpan balik otomatis dikirim langsung ke akun anggota tim</div>
                     </div>
-                    <span className="pim-pill pim-pill-mint">Rata-rata: {evalPreviewAvg} / 5.0</span>
+                    <span className="pim-pill pim-pill-mint">Catatan Teks</span>
                   </div>
 
                   <form onSubmit={handleSubmitEvaluation} className="pim-form">
@@ -2525,26 +2738,6 @@ export default function PimpinanApp({ user, onLogout }) {
                           placeholder="Contoh: Desember 2026"
                         />
                       </div>
-                    </div>
-
-                    <div className="pim-score-list">
-                      {INDICATORS.map(ind => (
-                        <div key={ind.key} className="pim-score-row">
-                          <span className="pim-score-label">{ind.label}</span>
-                          <div className="pim-score-buttons">
-                            {[1, 2, 3, 4, 5].map(val => (
-                              <button
-                                key={val}
-                                type="button"
-                                className={`pim-score-btn ${evalForm[ind.key] === val ? 'active' : ''}`}
-                                onClick={() => setEvalForm(prev => ({ ...prev, [ind.key]: val }))}
-                              >
-                                {val}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
                     </div>
 
                     <div className="profile-form-group" style={{ marginTop: 14 }}>
@@ -2578,21 +2771,15 @@ export default function PimpinanApp({ user, onLogout }) {
                 <div className="card">
                   <div className="card-head">
                     <h3>Riwayat Evaluasi Terkirim</h3>
-                    <span className="pim-pill pim-pill-lavender">{scopedEvaluations.length} penilaian</span>
+                    <span className="pim-pill pim-pill-lavender">{scopedEvaluations.length} catatan</span>
                   </div>
 
                   <div className="pim-list-col">
-                    {scopedEvaluations.map(ev => {
-                      const vals = Object.values(ev.scores || {});
-                      const avg = vals.length
-                        ? (vals.reduce((acc, n) => acc + Number(n), 0) / vals.length).toFixed(1)
-                        : '—';
-                      return (
+                    {scopedEvaluations.map(ev => (
                         <div key={ev.id} className="pim-row-card">
                           <div style={{ flex: 1 }}>
                             <div className="pim-row-head">
                               <strong>{ev.name}</strong>
-                              <span className="pim-pill pim-pill-mint">Rata-rata {avg}/5</span>
                               <span className="pim-pill pim-pill-lavender">{ev.periode}</span>
                             </div>
                             <div className="pim-subline">{ev.divisi} · {ev.tanggal}</div>
@@ -2606,8 +2793,7 @@ export default function PimpinanApp({ user, onLogout }) {
                             Lihat Detail
                           </button>
                         </div>
-                      );
-                    })}
+                    ))}
                   </div>
                 </div>
               </div>
@@ -3018,6 +3204,72 @@ export default function PimpinanApp({ user, onLogout }) {
                   />
                 </div>
                 <div className="profile-form-group">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label>Role *</label>
+                    <button
+                      type="button"
+                      className="pim-link-btn"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setShowAddRole(prev => !prev)}
+                    >
+                      {showAddRole ? 'Batal' : '+ Tambah Role'}
+                    </button>
+                  </div>
+                  <select
+                    className="profile-input"
+                    value={memberForm.role}
+                    onChange={e => setMemberForm(prev => ({ ...prev, role: e.target.value }))}
+                  >
+                    {rolesList.map(r => (
+                      <option key={r.id || r.name} value={r.name}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  {showAddRole && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <input
+                        type="text"
+                        className="profile-input"
+                        placeholder="Nama role baru..."
+                        value={newRoleName}
+                        onChange={e => setNewRoleName(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-primary btn-sm" onClick={handleAddRole}>
+                        Simpan
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="profile-form-group">
+                  <label>Status Keaktifan *</label>
+                  <select
+                    className="profile-input"
+                    value={memberForm.is_active ? '1' : '0'}
+                    onChange={e => setMemberForm(prev => ({ ...prev, is_active: e.target.value === '1' }))}
+                  >
+                    <option value="1">Aktif</option>
+                    <option value="0">Tidak Aktif</option>
+                  </select>
+                </div>
+                <div className="profile-form-group">
+                  <label>PIC Tim / Pembimbing (Opsional, untuk PKL/Magang)</label>
+                  <select
+                    className="profile-input"
+                    value={memberForm.pic_id}
+                    onChange={e => setMemberForm(prev => ({ ...prev, pic_id: e.target.value }))}
+                  >
+                    <option value="">Tidak ada PIC khusus (langsung Pimpinan)</option>
+                    {picOptions
+                      .filter(p => !editingMember || Number(p.id) !== Number(editingMember.id))
+                      .map(p => (
+                        <option key={p.id} value={String(p.id)}>
+                          {p.name} ({p.divisi} · {p.jabatan})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="profile-form-group">
                   <label>Alamat</label>
                   <input
                     type="text"
@@ -3396,14 +3648,6 @@ export default function PimpinanApp({ user, onLogout }) {
                     <span className="pim-detail-label">Tanggal Selesai</span>
                     <span className="pim-detail-value">{detailModal.data.tanggal_selesai}</span>
                   </div>
-                  {(detailModal.data.jam_mulai || detailModal.data.jam_selesai) && (
-                    <div className="pim-detail-item">
-                      <span className="pim-detail-label">Jam</span>
-                      <span className="pim-detail-value">
-                        {detailModal.data.jam_mulai || '—'} s.d. {detailModal.data.jam_selesai || '—'} WIB
-                      </span>
-                    </div>
-                  )}
                 </div>
                 <div className="pim-detail-note">
                   <strong>Alasan Pengajuan:</strong> {detailModal.data.alasan}
@@ -3429,7 +3673,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   </div>
                 )}
                 <div className="modal-actions">
-                  {detailModal.data.status === 'Menunggu' && (
+                  {['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(detailModal.data.status) && (
                     <>
                       <button
                         type="button"
@@ -3503,14 +3747,12 @@ export default function PimpinanApp({ user, onLogout }) {
                   {detailModal.data.name} · {detailModal.data.divisi} · Periode {detailModal.data.periode}
                 </p>
                 <div className="pim-detail-grid">
-                  {INDICATORS.map(ind => (
-                    <div key={ind.key} className="pim-detail-item">
-                      <span className="pim-detail-label">{ind.label}</span>
-                      <span className="pim-detail-value">{detailModal.data.scores?.[ind.key] || '—'} / 5</span>
-                    </div>
-                  ))}
                   <div className="pim-detail-item">
-                    <span className="pim-detail-label">Tanggal Penilaian</span>
+                    <span className="pim-detail-label">Penilai</span>
+                    <span className="pim-detail-value">{detailModal.data.evaluator || 'Pimpinan'}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Tanggal Catatan</span>
                     <span className="pim-detail-value">{detailModal.data.tanggal}</span>
                   </div>
                 </div>
@@ -3571,6 +3813,55 @@ export default function PimpinanApp({ user, onLogout }) {
               </div>
               <div className="modal-actions">
                 <button type="button" className="btn btn-outline" onClick={() => setRejectModalTarget(null)}>
+                  Batal
+                </button>
+                <button type="submit" className="pim-btn-reject">
+                  Konfirmasi Penolakan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TOLAK PERGERAKAN MELEBIHI ESTIMASI */}
+      {rejectPergerakanTarget && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => e.target === e.currentTarget && setRejectPergerakanTarget(null)}
+        >
+          <div className="modal-box" style={{ maxWidth: 480 }}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setRejectPergerakanTarget(null)}
+              aria-label="Tutup modal tolak pergerakan"
+            >
+              ✕
+            </button>
+            <h3 className="modal-title">Tolak Keterlambatan Pergerakan</h3>
+            <p className="modal-subtitle">
+              Karyawan: <strong>{rejectPergerakanTarget.name}</strong> (Estimasi {rejectPergerakanTarget.jam_selesai} · Kembali {rejectPergerakanTarget.jam_kembali})
+            </p>
+            <form onSubmit={handleSubmitRejectPergerakan}>
+              <div className="profile-form-group">
+                <label>Alasan Penolakan (Wajib Diisi) *</label>
+                <textarea
+                  rows={3}
+                  className="profile-input"
+                  placeholder="Jelaskan alasan penolakan..."
+                  value={rejectPergerakanReason}
+                  onChange={e => {
+                    setRejectPergerakanReason(e.target.value);
+                    if (rejectPergerakanError) setRejectPergerakanError('');
+                  }}
+                />
+                {rejectPergerakanError && <div className="pim-error-text">{rejectPergerakanError}</div>}
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setRejectPergerakanTarget(null)}>
                   Batal
                 </button>
                 <button type="submit" className="pim-btn-reject">
@@ -3714,9 +4005,20 @@ export default function PimpinanApp({ user, onLogout }) {
                 <h3 className="modal-title" style={{ margin: 0 }}>{previewDoc.name || 'Dokumen Pendukung'}</h3>
                 {previewDoc.size && <div className="pim-subline">{previewDoc.size}</div>}
               </div>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewDoc(null)}>
-                Tutup
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {previewDoc.dataUrl && (
+                  <a
+                    href={previewDoc.dataUrl}
+                    download={previewDoc.name || 'dokumen'}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Unduh
+                  </a>
+                )}
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewDoc(null)}>
+                  Tutup
+                </button>
+              </div>
             </div>
             {previewDoc.dataUrl ? (
               previewDoc.type?.startsWith('image/') ? (
@@ -3751,4 +4053,5 @@ export default function PimpinanApp({ user, onLogout }) {
       )}
     </div>
   );
-}
+  }
+  

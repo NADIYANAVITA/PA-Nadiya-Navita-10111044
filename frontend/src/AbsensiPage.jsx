@@ -10,6 +10,8 @@ import {
 import {
   evaluateClockInStatus,
   evaluateClockOutStatus,
+  getJakartaTimeHHMM,
+  getJakartaTodayISO,
   getScheduleForDate,
   loadCachedSettings,
   readStorageJson,
@@ -81,22 +83,9 @@ const DUMMY_RECORDS = [
   },
 ];
 
-const todayKey = () => {
-  const d = new Date();
+const todayKey = () => getJakartaTodayISO();
 
-  return [
-    d.getFullYear(),
-    String(d.getMonth() + 1).padStart(2, '0'),
-    String(d.getDate()).padStart(2, '0'),
-  ].join('-');
-};
-
-const clock = (date = new Date()) =>
-  date.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+const clock = (date = new Date()) => getJakartaTimeHHMM(date);
 
 function formatTanggal(str) {
   if (!str || str === '—') return str;
@@ -1102,6 +1091,42 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
                     )}
                   </>
                 )}
+
+                <div className="profile-form-group" style={{ marginBottom: 10 }}>
+                  <label htmlFor="qr-image-upload">Atau unggah gambar QR Code yang sudah didownload</label>
+                  <input
+                    id="qr-image-upload"
+                    className="profile-input"
+                    type="file"
+                    accept="image/*"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const img = new Image();
+                        img.onload = () => {
+                          const canvas = document.createElement('canvas');
+                          canvas.width = img.width;
+                          canvas.height = img.height;
+                          const ctx = canvas.getContext('2d');
+                          ctx.drawImage(img, 0, 0);
+                          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                          const decoded = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
+                          if (decoded?.data) {
+                            setQrCode(decoded.data);
+                            stopCamera();
+                          } else {
+                            alert('QR Code tidak terbaca dari gambar tersebut. Pastikan gambar jelas.');
+                          }
+                        };
+                        img.src = reader.result;
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
 
                 <div className="profile-form-group" style={{ marginBottom: 0 }}>
                   <label htmlFor="qr-manual-input">Atau masukkan kode QR manual</label>

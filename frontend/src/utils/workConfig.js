@@ -151,3 +151,60 @@ export function pushLocalTimNotification(notif) {
   writeStorageJson(TIM_NOTIF_STORAGE_KEY, [entry, ...list].slice(0, 40));
   window.dispatchEvent(new Event(NOTIF_EVENT));
 }
+
+export function getJakartaTodayISO(date = new Date()) {
+  try {
+    return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  } catch {
+    return [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, '0'),
+      String(date.getDate()).padStart(2, '0'),
+    ].join('-');
+  }
+}
+
+export function getJakartaTimeHHMM(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const h = parts.find(p => p.type === 'hour')?.value || '00';
+    const m = parts.find(p => p.type === 'minute')?.value || '00';
+    return `${h}:${m}`;
+  } catch {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+export function formatJakartaTopbarClock(date = new Date()) {
+  const datePart = date.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const h = parts.find(p => p.type === 'hour')?.value || '00';
+  const m = parts.find(p => p.type === 'minute')?.value || '00';
+  const s = parts.find(p => p.type === 'second')?.value || '00';
+  return `${datePart} · ${h}:${m}:${s} WIB`;
+}
+
+export function buildUserQrPayload(user) {
+  if (!user) return '';
+  const id = user.id ?? '';
+  const nip = user.nip || user.username || user.email || '';
+  const username = user.username || user.email || '';
+  return `SIHADIR-QR|${id}|${nip}|${username}|${user.name || 'User'}`;
+}

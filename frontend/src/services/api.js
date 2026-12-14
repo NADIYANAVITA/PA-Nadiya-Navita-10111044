@@ -383,3 +383,105 @@ export function deletePengajuanApi(id, user) {
     method: 'DELETE',
   }, 'Gagal menghapus pengajuan.');
 }
+
+export function fetchRolesApi() {
+  return requestJson('/pimpinan/roles', {}, 'Gagal memuat daftar role.');
+}
+
+export function createRoleApi(payload) {
+  return requestJson('/pimpinan/roles', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }, 'Gagal menambahkan role.');
+}
+
+export function deleteRoleApi(id) {
+  return requestJson(`/pimpinan/roles/${id}`, {
+    method: 'DELETE',
+  }, 'Gagal menghapus role.');
+}
+
+export function assignPicApi(id, picId) {
+  return requestJson(`/pimpinan/team/${id}/pic`, {
+    method: 'PUT',
+    body: JSON.stringify({ pic_id: picId }),
+  }, 'Gagal menentukan PIC.');
+}
+
+export function fetchMyPergerakanApi(user) {
+  return requestJson(`/pergerakan${buildUserQuery(user)}`, {}, 'Gagal memuat pergerakan harian.');
+}
+
+export function createPergerakanApi(user, payload) {
+  return requestJson('/pergerakan', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal menyimpan pergerakan harian.');
+}
+
+export function returnPergerakanApi(id, user, payload) {
+  return requestJson(`/pergerakan/${id}/kembali`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal mencatat kembali ke kantor.');
+}
+
+export function decidePimpinanPergerakanApi(id, payload) {
+  return requestJson(`/pimpinan/pergerakan/${id}/decision`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  }, 'Gagal memproses persetujuan pergerakan.');
+}
+
+export function fetchPicApprovalsApi(user) {
+  return requestJson(`/pic/approvals${buildUserQuery(user)}`, {}, 'Gagal memuat data approval PIC.');
+}
+
+export function decidePicPengajuanApi(id, user, payload) {
+  return requestJson(`/pic/pengajuan/${id}/decision`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal memproses keputusan pengajuan oleh PIC.');
+}
+
+export function decidePicWfaApi(id, user, payload) {
+  return requestJson(`/pic/wfa-requests/${id}/decision`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal memproses keputusan WFA oleh PIC.');
+}
+
+export function decidePicPergerakanApi(id, user, payload) {
+  return requestJson(`/pic/pergerakan/${id}/decision`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal memproses keputusan pergerakan oleh PIC.');
+}
+
+export function storePicEvaluasiApi(payload) {
+  return requestJson('/pic/evaluasi', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }, 'Gagal menyimpan catatan evaluasi.');
+}
+

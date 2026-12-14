@@ -23,9 +23,12 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'is_active',
         'jabatan',
+        'pic_id',
         'divisi',
         'phone',
+        'nip',
         'alamat',
         'photo',
         'api_token',
@@ -52,6 +55,17 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_active' => 'boolean',
         ];
+    }
+    public function pic()
+    {
+    return $this->belongsTo(User::class, 'pic_id');
+    }
+
+    // Daftar anak PKL/Magang yang didampingi anggota Tim
+    public function anakBimbingan()
+    {
+        return $this->hasMany(User::class, 'pic_id');
     }
 }

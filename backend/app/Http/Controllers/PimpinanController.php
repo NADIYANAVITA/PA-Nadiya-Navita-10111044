@@ -121,11 +121,15 @@ class PimpinanController extends Controller
         ]);
     }
 
+    
     public function teamIndex(Request $request): JsonResponse
     {
         $viewerRole = $request->string('viewer_role')->toString();
         $q = trim($request->string('q')->toString());
-        $query = User::whereNotIn('role', ['Pimpinan', 'Direktur Utama', 'Direktur Pemasaran'])->orderBy('name');
+
+        $query = User::with('pic:id,name')
+            ->whereNotIn('role', ['Pimpinan', 'Direktur Utama', 'Direktur Pemasaran'])
+            ->orderBy('name');
 
         if ($this->isMarketingDirector($viewerRole)) {
             $query->where(function ($sub) {
@@ -144,8 +148,25 @@ class PimpinanController extends Controller
             });
         }
 
+        $members = $query->get()->map(function ($u) {
+            return array_merge(
+                AuthController::serializeUser($u),
+                [
+                    'pic_id' => $u->pic_id,
+                    'pic_name' => $u->pic?->name,
+                ]
+            );
+        });
+
+        $picOptions = User::whereRaw('LOWER(role) = ?', ['tim'])
+            ->whereRaw("LOWER(COALESCE(jabatan, '')) NOT LIKE ?", ['%pkl%'])
+            ->whereRaw("LOWER(COALESCE(jabatan, '')) NOT LIKE ?", ['%magang%'])
+            ->orderBy('name')
+            ->get(['id', 'name', 'jabatan', 'divisi']);
+
         return response()->json([
-            'members' => $query->get()->map(fn ($u) => AuthController::serializeUser($u)),
+            'members' => $members,
+            'pic_options' => $picOptions,
         ]);
     }
 
@@ -160,13 +181,19 @@ class PimpinanController extends Controller
             'jabatan' => ['required', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:50'],
             'alamat' => ['nullable', 'string', 'max:255'],
-            'nip' => ['nullable', 'string', 'max:50'],
+            'role' => ['nullable', 'string', 'max:80'],
+            'is_active' => ['nullable', 'boolean'],
+            'pic_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
 
-        $role = 'Tim';
-        if (strtolower($data['divisi']) === 'pimpinan') {
+        $role = !empty($data['role']) ? trim($data['role']) : 'Tim';
+        if (empty($data['role']) && strtolower($data['divisi']) === 'pimpinan') {
             $role = strtolower($data['jabatan']) === 'direktur pemasaran' ? 'Direktur Pemasaran' : 'Pimpinan';
         }
+
+        $nipValue = !empty(trim((string) ($data['nip'] ?? '')))
+            ? trim((string) $data['nip'])
+            : ('TIM-' . now()->format('Y') . '-' . rand(100, 999));
 
         $member = User::create([
             'name' => $data['name'],
@@ -174,11 +201,12 @@ class PimpinanController extends Controller
             'email' => $data['email'],
             'password' => Hash::make($data['password']),
             'role' => $role,
+            'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : true,
+            'pic_id' => !empty($data['pic_id']) ? (int) $data['pic_id'] : null,
             'divisi' => $data['divisi'],
             'jabatan' => $data['jabatan'],
             'phone' => $data['phone'] ?? null,
             'alamat' => $data['alamat'] ?? null,
-            'nip' => $data['nip'] ?? ('TIM-' . now()->format('Y') . '-' . rand(100, 999)),
         ]);
 
         return response()->json([
@@ -200,7 +228,9 @@ class PimpinanController extends Controller
             'jabatan' => ['required', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:50'],
             'alamat' => ['nullable', 'string', 'max:255'],
-            'nip' => ['nullable', 'string', 'max:50'],
+            'role' => ['nullable', 'string', 'max:80'],
+            'is_active' => ['nullable', 'boolean'],
+            'pic_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
 
         $member->fill([
@@ -211,7 +241,9 @@ class PimpinanController extends Controller
             'jabatan' => $data['jabatan'],
             'phone' => $data['phone'] ?? $member->phone,
             'alamat' => $data['alamat'] ?? $member->alamat,
-            'nip' => $data['nip'] ?? $member->nip,
+            'role' => !empty($data['role']) ? trim($data['role']) : $member->role,
+            'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : $member->is_active,
+            'pic_id' => array_key_exists('pic_id', $data) ? ($data['pic_id'] ? (int) $data['pic_id'] : null) : $member->pic_id,
         ]);
 
         if (!empty($data['password'])) {
@@ -393,35 +425,94 @@ class PimpinanController extends Controller
     {
         $userIds = $this->scopedTeamUserIds($request->string('viewer_role')->toString());
 
-        $items = DailyMovement::with('user')
+        $items = DailyMovement::with(['user.pic:id,name'])
             ->whereIn('user_id', $userIds)
             ->orderByDesc('tanggal')
             ->orderByDesc('id')
             ->get()
-            ->map(fn ($m) => [
-                'id' => $m->id,
-                'user_id' => $m->user_id,
-                'name' => $m->user?->name ?? 'Karyawan',
-                'divisi' => $m->user?->divisi ?? '—',
-                'tanggal' => $m->tanggal,
-                'jenis' => $m->jenis,
-                'jam_mulai' => $m->jam_mulai ?? '—',
-                'jam_selesai' => $m->jam_selesai ?? '—',
-                'jam_kembali' => $m->jam_kembali ?? '—',
-                'tujuan_alasan' => $m->tujuan_alasan,
-                'status' => $m->status,
-                'foto_bukti' => $m->foto_bukti,
-                'foto_kembali' => $m->foto_kembali,
-            ]);
+            ->map(function ($m) {
+                $melebihiEstimasi = !empty($m->jam_kembali) && !empty($m->jam_selesai)
+                    && $m->jam_kembali !== '—' && $m->jam_selesai !== '—'
+                    && $m->jam_kembali > $m->jam_selesai;
+
+                return [
+                    'id' => $m->id,
+                    'user_id' => $m->user_id,
+                    'name' => $m->user?->name ?? 'Karyawan',
+                    'divisi' => $m->user?->divisi ?? '—',
+                    'jabatan' => $m->user?->jabatan ?? '—',
+                    'pic_id' => $m->user?->pic_id,
+                    'pic_name' => $m->user?->pic?->name,
+                    'tanggal' => $m->tanggal,
+                    'jenis' => $m->jenis,
+                    'jam_mulai' => $m->jam_mulai ?? '—',
+                    'jam_selesai' => $m->jam_selesai ?? '—',
+                    'jam_kembali' => $m->jam_kembali ?? '—',
+                    'tujuan_alasan' => $m->tujuan_alasan,
+                    'alasan_terlambat' => $m->alasan_terlambat,
+                    'status' => $m->status,
+                    'melebihi_estimasi' => $melebihiEstimasi,
+                    'approval_status' => $m->approval_status ?? ($melebihiEstimasi ? 'Menunggu' : null),
+                    'approval_note' => $m->approval_note,
+                    'approved_by' => $m->approved_by,
+                    'approved_at' => $m->approved_at,
+                    'foto_bukti' => $m->foto_bukti,
+                    'foto_kembali' => $m->foto_kembali,
+                ];
+            });
 
         return response()->json(['movements' => $items]);
     }
+
+    public function pergerakanDecision(Request $request, int $id): JsonResponse
+    {
+        $movement = DailyMovement::with('user')->findOrFail($id);
+
+        $data = $request->validate([
+            'approval_status' => ['required', 'in:Disetujui,Ditolak'],
+            'approval_note' => ['nullable', 'string', 'max:1000'],
+            'approved_by' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        if ($data['approval_status'] === 'Ditolak' && trim((string) ($data['approval_note'] ?? '')) === '') {
+            return response()->json([
+                'message' => 'Alasan penolakan wajib diisi saat menolak keterlambatan pergerakan.',
+            ], 422);
+        }
+
+        $movement->approval_status = $data['approval_status'];
+        $movement->approval_note = $data['approval_status'] === 'Ditolak'
+            ? trim((string) $data['approval_note'])
+            : (trim((string) ($data['approval_note'] ?? '')) ?: null);
+        $movement->approved_by = $data['approved_by'] ?? 'Pimpinan';
+        $movement->approved_at = now();
+        $movement->save();
+
+        AppNotification::create([
+            'target_role' => 'Tim',
+            'user_id' => $movement->user_id,
+            'tipe' => 'aktivitas',
+            'judul' => "Pergerakan Melebihi Estimasi {$movement->approval_status}",
+            'pesan' => "Aktivitas tanggal {$movement->tanggal} (kembali {$movement->jam_kembali}, estimasi {$movement->jam_selesai}) telah {$movement->approval_status} oleh {$movement->approved_by}.",
+            'detail' => $movement->approval_note ?: ($movement->alasan_terlambat ?? ''),
+            'target_link' => 'Pergerakan Harian',
+            'is_read' => false,
+        ]);
+
+        return response()->json([
+            'message' => "Status pergerakan berhasil diubah menjadi {$movement->approval_status}.",
+            'approval_status' => $movement->approval_status,
+            'approval_note' => $movement->approval_note,
+            'approved_by' => $movement->approved_by,
+        ]);
+    }
+
 
     public function pengajuanIndex(Request $request): JsonResponse
     {
         $userIds = $this->scopedTeamUserIds($request->string('viewer_role')->toString());
 
-        $items = LeaveRequest::with('user')
+        $items = LeaveRequest::with(['user', 'pic'])
             ->whereIn('user_id', $userIds)
             ->orderByDesc('id')
             ->get()
@@ -430,6 +521,7 @@ class PimpinanController extends Controller
                 'user_id' => $l->user_id,
                 'name' => $l->user?->name ?? 'Karyawan',
                 'divisi' => $l->user?->divisi ?? '—',
+                'jabatan' => $l->user?->jabatan ?? '—',
                 'jenis' => $l->jenis,
                 'tanggal_mulai' => $l->tanggal_mulai,
                 'tanggal_selesai' => $l->tanggal_selesai,
@@ -444,12 +536,17 @@ class PimpinanController extends Controller
                 ] : null,
                 'status' => $l->status,
                 'alasan_penolakan' => $l->alasan_penolakan,
+                'pic_id' => $l->pic_id,
+                'pic_name' => $l->pic?->name,
+                'pic_note' => $l->pic_note,
+                'pic_decided_at' => $l->pic_decided_at,
                 'created_at' => $l->created_at?->toDateString(),
             ]);
 
         return response()->json(['requests' => $items]);
     }
 
+    
     public function pengajuanDecision(Request $request, int $id): JsonResponse
     {
         $leave = LeaveRequest::with('user')->findOrFail($id);
@@ -459,14 +556,25 @@ class PimpinanController extends Controller
             'alasan_penolakan' => ['nullable', 'string'],
         ]);
 
-        if ($data['status'] === 'Ditolak' && trim((string) ($data['alasan_penolakan'] ?? '')) === '') {
+        if (!in_array($leave->status, ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'], true)) {
+            return response()->json([
+                'message' => 'Pengajuan ini sudah diproses atau tidak dalam status menunggu.',
+            ], 422);
+        }
+
+        if (
+            $data['status'] === 'Ditolak' &&
+            trim((string) ($data['alasan_penolakan'] ?? '')) === ''
+        ) {
             return response()->json([
                 'message' => 'Alasan penolakan wajib diisi saat menolak pengajuan.',
             ], 422);
         }
 
         $leave->status = $data['status'];
-        $leave->alasan_penolakan = $data['status'] === 'Ditolak' ? trim($data['alasan_penolakan']) : null;
+        $leave->alasan_penolakan = $data['status'] === 'Ditolak'
+            ? trim($data['alasan_penolakan'])
+            : null;
         $leave->save();
 
         AppNotification::create([
@@ -474,10 +582,10 @@ class PimpinanController extends Controller
             'user_id' => $leave->user_id,
             'tipe' => 'pengajuan',
             'judul' => "Pengajuan {$leave->jenis} {$leave->status}",
-            'pesan' => $leave->status === 'Disetujui'
+            'pesan' => $data['status'] === 'Disetujui'
                 ? "Pengajuan {$leave->jenis} ({$leave->tanggal_mulai} s.d. {$leave->tanggal_selesai}) telah disetujui oleh Pimpinan."
                 : "Pengajuan {$leave->jenis} ({$leave->tanggal_mulai} s.d. {$leave->tanggal_selesai}) ditolak oleh Pimpinan.",
-            'detail' => $leave->status === 'Disetujui'
+            'detail' => $data['status'] === 'Disetujui'
                 ? "Alasan pengajuan: {$leave->alasan}"
                 : "Alasan penolakan: {$leave->alasan_penolakan}",
             'target_link' => 'Pengajuan',
@@ -485,7 +593,7 @@ class PimpinanController extends Controller
         ]);
 
         return response()->json([
-            'message' => "Pengajuan berhasil {$leave->status}.",
+            'message' => "Pengajuan berhasil diproses.",
             'status' => $leave->status,
             'alasan_penolakan' => $leave->alasan_penolakan,
         ]);
@@ -546,13 +654,6 @@ class PimpinanController extends Controller
             'periode' => $e->periode,
             'tanggal' => $e->tanggal,
             'evaluator' => $e->evaluator_name,
-            'scores' => [
-                'kedisiplinan' => $e->kedisiplinan,
-                'kesesuaian' => $e->kesesuaian,
-                'penyelesaian' => $e->penyelesaian,
-                'inisiatif' => $e->inisiatif,
-                'laporan' => $e->laporan,
-            ],
             'catatan' => $e->catatan,
             'peningkatan' => $e->peningkatan,
         ]);
@@ -565,37 +666,29 @@ class PimpinanController extends Controller
         $data = $request->validate([
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'periode' => ['required', 'string', 'max:60'],
-            'kedisiplinan' => ['required', 'integer', 'min:1', 'max:5'],
-            'kesesuaian' => ['required', 'integer', 'min:1', 'max:5'],
-            'penyelesaian' => ['required', 'integer', 'min:1', 'max:5'],
-            'inisiatif' => ['required', 'integer', 'min:1', 'max:5'],
-            'laporan' => ['required', 'integer', 'min:1', 'max:5'],
             'catatan' => ['required', 'string'],
             'peningkatan' => ['nullable', 'string'],
             'evaluator_name' => ['nullable', 'string', 'max:120'],
+            'kedisiplinan' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'kesesuaian' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'penyelesaian' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'inisiatif' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'laporan' => ['nullable', 'integer', 'min:1', 'max:5'],
         ]);
 
         $eval = Evaluation::create([
             'user_id' => $data['user_id'],
-            'evaluator_name' => $data['evaluator_name'] ?? 'Hendra Wijaya (Direktur Utama)',
+            'evaluator_name' => $data['evaluator_name'] ?? 'Hendra Wijaya (Pimpinan)',
             'periode' => $data['periode'],
             'tanggal' => now()->toDateString(),
-            'kedisiplinan' => $data['kedisiplinan'],
-            'kesesuaian' => $data['kesesuaian'],
-            'penyelesaian' => $data['penyelesaian'],
-            'inisiatif' => $data['inisiatif'],
-            'laporan' => $data['laporan'],
+            'kedisiplinan' => $data['kedisiplinan'] ?? null,
+            'kesesuaian' => $data['kesesuaian'] ?? null,
+            'penyelesaian' => $data['penyelesaian'] ?? null,
+            'inisiatif' => $data['inisiatif'] ?? null,
+            'laporan' => $data['laporan'] ?? null,
             'catatan' => $data['catatan'],
             'peningkatan' => $data['peningkatan'] ?? '',
         ]);
-
-        $avg = round((
-            $eval->kedisiplinan +
-            $eval->kesesuaian +
-            $eval->penyelesaian +
-            $eval->inisiatif +
-            $eval->laporan
-        ) / 5, 1);
 
         $member = User::find($data['user_id']);
         AppNotification::create([
@@ -603,14 +696,14 @@ class PimpinanController extends Controller
             'user_id' => $data['user_id'],
             'tipe' => 'evaluasi',
             'judul' => "Evaluasi Kinerja {$data['periode']}",
-            'pesan' => "{$eval->evaluator_name} memberikan evaluasi baru (rata-rata {$avg}/5).",
+            'pesan' => "{$eval->evaluator_name} memberikan catatan evaluasi baru untuk periode {$data['periode']}.",
             'detail' => $eval->catatan . ($eval->peningkatan ? " · Fokus peningkatan: {$eval->peningkatan}" : ''),
             'target_link' => 'Evaluasi',
             'is_read' => false,
         ]);
 
         return response()->json([
-            'message' => 'Evaluasi kinerja berhasil disimpan untuk ' . ($member?->name ?? 'anggota tim') . '.',
+            'message' => 'Catatan evaluasi berhasil disimpan untuk ' . ($member?->name ?? 'anggota tim') . '.',
             'evaluation' => [
                 'id' => $eval->id,
                 'user_id' => $eval->user_id,
@@ -619,13 +712,6 @@ class PimpinanController extends Controller
                 'periode' => $eval->periode,
                 'tanggal' => $eval->tanggal,
                 'evaluator' => $eval->evaluator_name,
-                'scores' => [
-                    'kedisiplinan' => $eval->kedisiplinan,
-                    'kesesuaian' => $eval->kesesuaian,
-                    'penyelesaian' => $eval->penyelesaian,
-                    'inisiatif' => $eval->inisiatif,
-                    'laporan' => $eval->laporan,
-                ],
                 'catatan' => $eval->catatan,
                 'peningkatan' => $eval->peningkatan,
             ],
@@ -817,5 +903,87 @@ class PimpinanController extends Controller
 
         $query->update(['is_read' => true]);
         return response()->json(['message' => 'Semua notifikasi ditandai sudah dibaca.']);
+    }
+
+    public function rolesIndex(): JsonResponse
+    {
+        $roles = \Illuminate\Support\Facades\DB::table('roles')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['roles' => $roles]);
+    }
+
+    public function rolesStore(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:80', 'unique:roles,name'],
+            'description' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $id = \Illuminate\Support\Facades\DB::table('roles')->insertGetId([
+            'name' => trim($data['name']),
+            'description' => $data['description'] ?? null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return response()->json([
+            'message' => 'Role berhasil ditambahkan.',
+            'role' => \Illuminate\Support\Facades\DB::table('roles')->find($id),
+        ], 201);
+    }
+
+    public function rolesDestroy(int $id): JsonResponse
+    {
+        $role = \Illuminate\Support\Facades\DB::table('roles')->find($id);
+        if (!$role) {
+            return response()->json(['message' => 'Role tidak ditemukan.'], 404);
+        }
+        if (in_array(strtolower($role->name), ['tim', 'pimpinan', 'direktur'], true)) {
+            return response()->json(['message' => 'Role bawaan tidak dapat dihapus.'], 422);
+        }
+        \Illuminate\Support\Facades\DB::table('roles')->where('id', $id)->delete();
+
+        return response()->json(['message' => 'Role berhasil dihapus.']);
+    }
+
+    public function assignPic(Request $request, int $id): JsonResponse
+    {
+        $member = User::findOrFail($id);
+
+        $data = $request->validate([
+            'pic_id' => ['required', 'integer', 'exists:users,id'],
+        ]);
+
+        $pic = User::where('id', $data['pic_id'])
+            ->whereRaw('LOWER(role) = ?', ['tim'])
+            ->whereRaw("LOWER(COALESCE(jabatan, '')) NOT LIKE ?", ['%pkl%'])
+            ->whereRaw("LOWER(COALESCE(jabatan, '')) NOT LIKE ?", ['%magang%'])
+            ->first();
+
+        if (!$pic) {
+            return response()->json([
+                'message' => 'PIC harus merupakan anggota Tim tetap (bukan PKL/Magang).',
+            ], 422);
+        }
+
+        if ((int) $pic->id === (int) $member->id) {
+            return response()->json([
+                'message' => 'Anggota tim tidak bisa menjadi PIC untuk dirinya sendiri.',
+            ], 422);
+        }
+
+        $member->pic_id = $pic->id;
+        $member->save();
+
+        return response()->json([
+            'message' => 'PIC berhasil ditentukan.',
+            'member' => AuthController::serializeUser($member),
+            'pic' => [
+                'id' => $pic->id,
+                'name' => $pic->name,
+            ],
+        ]);
     }
 }

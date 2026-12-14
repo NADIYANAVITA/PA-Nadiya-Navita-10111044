@@ -18,7 +18,12 @@ class DailyMovement extends Model
         'jam_selesai',
         'jam_kembali',
         'tujuan_alasan',
+        'alasan_terlambat',
         'status',
+        'approval_status',
+        'approval_note',
+        'approved_by',
+        'approved_at',
         'foto_bukti',
         'foto_kembali',
     ];

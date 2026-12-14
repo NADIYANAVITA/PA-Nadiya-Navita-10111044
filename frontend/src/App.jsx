@@ -7,9 +7,11 @@ import ProfilPage from './ProfilPage';
 import EvaluasiSaya from './EvaluasiSaya';
 import LaporanHarian from './LaporanHarian';
 import PengajuanPage from './PengajuanPage';
+import PicApprovalPage from './PicApprovalPage';
 import ConfirmModal from './ConfirmModal';
 import {
   fetchNotificationsApi,
+  fetchPicApprovalsApi,
   fetchProfileApi,
   readAllNotificationsApi,
   readOneNotificationApi,
@@ -18,6 +20,7 @@ import {
 import {
   NOTIF_EVENT,
   TIM_NOTIF_STORAGE_KEY,
+  formatJakartaTopbarClock,
   readStorageJson,
   writeStorageJson,
 } from './utils/workConfig';
@@ -69,6 +72,13 @@ const MENU_ICONS = {
       <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
     </svg>
   ),
+
+  'Approval PIC': (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 11l3 3L22 4" />
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  ),
 };
 
 /* ================= MENU ================= */
@@ -89,6 +99,7 @@ const PAGE_TITLES = {
   Pengajuan: 'Pengajuan',
   'Laporan Harian': 'Laporan Harian',
   Evaluasi: 'Evaluasi',
+  'Approval PIC': 'Approval Tim (PIC)',
   Profil: 'Profil Saya',
 };
 
@@ -203,6 +214,8 @@ export default function App({ onLogout }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [isPic, setIsPic] = useState(false);
+  const [picPendingCount, setPicPendingCount] = useState(0);
   const [notifications, setNotifications] = useState(() =>
     readStorageJson(TIM_NOTIF_STORAGE_KEY, [])
   );
@@ -224,7 +237,7 @@ export default function App({ onLogout }) {
     alamat: stored.alamat || 'Blok Cilaja, Cigadung, Subang',
     divisi: stored.divisi || 'Developer',
     jabatan: stored.jabatan || 'Staff Developer',
-    nip: 'HR-2024-001',
+    nip: stored.nip || 'HR-2024-001',
     bergabung: 'Maret 2022',
     photo: stored.photo || null,
   });
@@ -333,6 +346,22 @@ export default function App({ onLogout }) {
     };
   }, [loadTimNotifications]);
 
+  useEffect(() => {
+    let active = true;
+    if (!profile.id && !profile.email) return;
+    fetchPicApprovalsApi(profile)
+      .then(res => {
+        if (!active) return;
+        setIsPic(Boolean(res?.is_pic));
+        const pgjPending = (res?.pengajuan || []).filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length;
+        const wfaPending = (res?.wfa_requests || []).filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
+        const mvPending = (res?.pergerakan || []).filter(m => m.melebihi_estimasi && (!m.approval_status || m.approval_status === 'Menunggu')).length;
+        setPicPendingCount(pgjPending + wfaPending + mvPending);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [profile.id, profile.email]);
+
   const userNotifications = useMemo(() => {
     const myId = profile.id ? Number(profile.id) : null;
     const myEmail = (profile.email || '').toLowerCase();
@@ -385,14 +414,12 @@ export default function App({ onLogout }) {
 
   /* ================= DATE ================= */
 
-  const [dateStr] = useState(() =>
-    new Date().toLocaleDateString('id-ID', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    })
-  );
+  const [dateStr, setDateStr] = useState(() => formatJakartaTopbarClock());
+
+  useEffect(() => {
+    const id = setInterval(() => setDateStr(formatJakartaTopbarClock()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   /* ================= RENDER ================= */
 
@@ -492,6 +519,24 @@ export default function App({ onLogout }) {
               </span>
             </button>
           ))}
+          {isPic && (
+            <button
+              className={`sidebar-item ${
+                activeMenu === 'Approval PIC' ? 'active' : ''
+              }`}
+              onClick={() => selectMenu('Approval PIC')}
+            >
+              <span className="icon">
+                {MENU_ICONS['Approval PIC']}
+              </span>
+              <span className="label">Approval PIC</span>
+              {picPendingCount > 0 && (
+                <span className="badge-pill badge-warning" style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>
+                  {picPendingCount}
+                </span>
+              )}
+            </button>
+          )}
         </nav>
 
         {/* LOGOUT */}
@@ -706,6 +751,19 @@ export default function App({ onLogout }) {
             <EvaluasiSaya profile={profile} />
           )}
 
+          {activeMenu === 'Approval PIC' && (
+            <PicApprovalPage
+              profile={profile}
+              onDataUpdated={res => {
+                setIsPic(Boolean(res?.is_pic));
+                const pgjPending = (res?.pengajuan || []).filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length;
+                const wfaPending = (res?.wfa_requests || []).filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
+                const mvPending = (res?.pergerakan || []).filter(m => m.melebihi_estimasi && (!m.approval_status || m.approval_status === 'Menunggu')).length;
+                setPicPendingCount(pgjPending + wfaPending + mvPending);
+              }}
+            />
+          )}
+
           {activeMenu === 'Profil' && (
             <ProfilPage
               profile={profile}
@@ -714,15 +772,16 @@ export default function App({ onLogout }) {
             />
           )}
 
-          {![
+          {[
             'Dashboard',
             'Absensi',
             'Pergerakan Harian',
             'Pengajuan',
             'Laporan Harian',
             'Evaluasi',
+            'Approval PIC',
             'Profil',
-          ].includes(activeMenu) && (
+          ].includes(activeMenu) ? null : (
             <ComingSoon
               name={PAGE_TITLES[activeMenu] ?? activeMenu}
             />

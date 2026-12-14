@@ -12,17 +12,23 @@ class AuthController extends Controller
 {
     public static function serializeUser(User $user): array
     {
+        $user->loadMissing('pic:id,name');
+
         return [
             'id' => $user->id,
             'name' => $user->name,
             'username' => $user->username,
             'email' => $user->email,
-            'role' => $user->role,
+            'role' => $user->role ?? 'Tim',
+            'is_active' => (bool) ($user->is_active ?? true),
             'jabatan' => $user->jabatan,
             'divisi' => $user->divisi,
             'phone' => $user->phone,
+            'nip' => $user->nip,
             'alamat' => $user->alamat,
             'photo' => $user->photo,
+            'pic_id' => $user->pic_id,
+            'pic_name' => $user->pic?->name,
         ];
     }
 
@@ -58,6 +64,12 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Username/email atau password salah.'
         ], 401);
+    }
+
+    if (isset($user->is_active) && !$user->is_active) {
+        return response()->json([
+            'message' => 'Akun Anda berstatus Tidak Aktif. Hubungi Pimpinan untuk mengaktifkan kembali.'
+        ], 403);
     }
 
         $token = Str::random(60);
