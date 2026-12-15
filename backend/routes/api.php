@@ -56,6 +56,8 @@ Route::delete('/pengajuan/{id}', [PengajuanController::class, 'destroy']);
 /* ================= PERGERAKAN HARIAN TIM ================= */
 Route::get('/pergerakan', [DailyMovementController::class, 'index']);
 Route::post('/pergerakan', [DailyMovementController::class, 'store']);
+Route::put('/pergerakan/{id}', [DailyMovementController::class, 'update']);
+Route::delete('/pergerakan/{id}', [DailyMovementController::class, 'destroy']);
 Route::put('/pergerakan/{id}/kembali', [DailyMovementController::class, 'markReturned']);
 
 /* ================= APPROVAL & PENDAMPINGAN PIC ================= */
@@ -95,6 +97,8 @@ Route::prefix('pimpinan')->group(function () {
 
     Route::get('/evaluasi', [PimpinanController::class, 'evaluasiIndex']);
     Route::post('/evaluasi', [PimpinanController::class, 'evaluasiStore']);
+    Route::put('/evaluasi/{id}', [PimpinanController::class, 'evaluasiUpdate']);
+    Route::delete('/evaluasi/{id}', [PimpinanController::class, 'evaluasiDestroy']);
 
     Route::get('/divisions', [PimpinanController::class, 'divisionsIndex']);
     Route::post('/divisions', [PimpinanController::class, 'divisionsStore']);

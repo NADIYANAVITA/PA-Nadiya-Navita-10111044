@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import ConfirmModal from './ConfirmModal';
 import {
   createPergerakanApi,
+  deletePergerakanApi,
   fetchMyPergerakanApi,
   returnPergerakanApi,
+  updatePergerakanApi,
 } from './services/api';
 import { getJakartaTimeHHMM, getJakartaTodayISO } from './utils/workConfig';
 
@@ -61,14 +64,14 @@ function normalizeMovement(m) {
 }
 
 function OvertimeApprovalBadge({ item }) {
-  if (!item.melebihiEstimasi) return null;
+  if (!item.melebihiEstimasi && item.jenis !== 'izin_keluar') return null;
   const st = item.approvalStatus || 'Menunggu';
   if (st === 'Disetujui') {
     return (
       <span
         className="badge-pill badge-success"
         style={{ marginLeft: 6, fontSize: '0.72rem' }}
-        title={item.approvedBy ? `Disetujui oleh ${item.approvedBy}` : 'Melebihi estimasi & sudah di-ACC'}
+        title={item.approvedBy ? `Disetujui oleh ${item.approvedBy}` : 'Sudah di-ACC'}
       >
         ✓ Di-ACC
       </span>
@@ -79,7 +82,7 @@ function OvertimeApprovalBadge({ item }) {
       <span
         className="badge-pill badge-danger"
         style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700 }}
-        title={item.approvalNote ? `Ditolak: ${item.approvalNote}` : 'Melebihi estimasi & Tidak Di-ACC'}
+        title={item.approvalNote ? `Ditolak: ${item.approvalNote}` : 'Tidak Di-ACC'}
       >
         ⚠ Tidak Di-ACC
       </span>
@@ -89,7 +92,7 @@ function OvertimeApprovalBadge({ item }) {
     <span
       className="badge-pill badge-warning"
       style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700, background: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b' }}
-      title="Realisasi melebihi estimasi dan menunggu ACC Pimpinan/PIC"
+      title={item.melebihiEstimasi ? 'Realisasi melebihi estimasi dan menunggu ACC Pimpinan/PIC' : 'Izin keluar menunggu ACC Pimpinan/PIC'}
     >
       ⚠ Butuh ACC
     </span>
@@ -441,17 +444,28 @@ function CameraModal({ open, onClose, onCapture, title }) {
   );
 }
 
-function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLabel, submitLabel }) {
+function FormModal({ open, onClose, onSubmit, title, subtitle, fields, cameraLabel, submitLabel, initialData = null }) {
   const [form, setForm] = useState({});
   const [foto, setFoto] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setForm({ tanggal: todayISO() });
-      setFoto(null);
+      if (initialData) {
+        setForm({
+          tanggal: initialData.tanggal || todayISO(),
+          jamMulai: initialData.jamMulai !== '—' ? initialData.jamMulai : '',
+          jamSelesai: initialData.jamSelesai !== '—' ? initialData.jamSelesai : '',
+          alasan: initialData.alasan || '',
+          tujuan: initialData.alasan || '',
+        });
+        setFoto(initialData.foto || null);
+      } else {
+        setForm({ tanggal: todayISO() });
+        setFoto(null);
+      }
     }
-  }, [open]);
+  }, [open, initialData]);
 
   if (!open) return null;
 
@@ -554,6 +568,8 @@ export default function DailyMovement() {
   const [activeTab, setActiveTab] = useState('izin');
   const [movements, setMovements] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [returnTarget, setReturnTarget] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
@@ -592,7 +608,7 @@ export default function DailyMovement() {
     };
   }, [movements, izin.length, kunjungan.length]);
 
-  const handleAddMovement = async (jenis, data) => {
+  const handleSaveMovement = async (jenis, data) => {
     const currentUser = getCurrentUser();
     const payload = {
       tanggal: data.tanggal,
@@ -604,6 +620,17 @@ export default function DailyMovement() {
     };
 
     try {
+      if (editingItem) {
+        const res = await updatePergerakanApi(editingItem.id, currentUser, payload);
+        if (res?.movement) {
+          const updated = normalizeMovement(res.movement);
+          setMovements(prev => prev.map(m => (m.id === editingItem.id ? updated : m)));
+          setFeedback({ type: 'success', text: res.message || 'Aktivitas berhasil diperbarui.' });
+        }
+        setEditingItem(null);
+        return;
+      }
+
       const res = await createPergerakanApi(currentUser, payload);
       if (res?.movement) {
         setMovements(prev => [normalizeMovement(res.movement), ...prev]);
@@ -617,7 +644,30 @@ export default function DailyMovement() {
       }
     }
 
-    setMovements(prev => [normalizeMovement({ id: Date.now(), ...payload, status: jenis === 'izin_keluar' ? 'Di Luar Kantor' : 'Berlangsung' }), ...prev]);
+    if (editingItem) {
+      setMovements(prev => prev.map(m => (m.id === editingItem.id ? normalizeMovement({ ...m, ...payload }) : m)));
+      setEditingItem(null);
+    } else {
+      setMovements(prev => [normalizeMovement({ id: Date.now(), ...payload, status: jenis === 'izin_keluar' ? 'Di Luar Kantor' : 'Berlangsung', approval_status: jenis === 'izin_keluar' ? 'Menunggu' : null }), ...prev]);
+    }
+  };
+
+  const handleDeleteMovement = async () => {
+    if (!deleteTarget) return;
+    const currentUser = getCurrentUser();
+    try {
+      await deletePergerakanApi(deleteTarget.id, currentUser);
+      setMovements(prev => prev.filter(m => m.id !== deleteTarget.id));
+      setFeedback({ type: 'success', text: 'Data pergerakan berhasil dihapus.' });
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setMovements(prev => prev.filter(m => m.id !== deleteTarget.id));
+      } else {
+        setFeedback({ type: 'error', text: err.message || 'Gagal menghapus data pergerakan.' });
+      }
+    } finally {
+      setDeleteTarget(null);
+    }
   };
 
   const handleConfirmReturn = async (payload) => {
@@ -661,7 +711,7 @@ export default function DailyMovement() {
           </p>
         </div>
 
-        <button type="button" className="btn btn-primary btn-lg" onClick={() => setShowForm(true)}>
+                        <button type="button" className="btn btn-primary btn-lg" onClick={() => { setEditingItem(null); setShowForm(true); }}>
           + {activeTab === 'izin' ? 'Ajukan Izin Keluar' : 'Tambah Kunjungan'}
         </button>
       </div>
@@ -787,25 +837,43 @@ export default function DailyMovement() {
                         </span>
                       </td>
                       <td>
-                        {item.status !== 'Selesai' ? (
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={() => setReturnTarget(item)}
-                          >
-                            Kembali ke Kantor
-                          </button>
-                        ) : item.fotoKembali ? (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setPhotoPreview({ src: item.fotoKembali, title: 'Foto Kembali ke Kantor' })}
-                          >
-                            Bukti Kembali
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tercatat</span>
-                        )}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {item.status !== 'Selesai' ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => setReturnTarget(item)}
+                              >
+                                Kembali ke Kantor
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => { setEditingItem(item); setShowForm(true); }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setDeleteTarget(item)}
+                              >
+                                Hapus
+                              </button>
+                            </>
+                          ) : item.fotoKembali ? (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setPhotoPreview({ src: item.fotoKembali, title: 'Foto Kembali ke Kantor' })}
+                            >
+                              Bukti Kembali
+                            </button>
+                          ) : (
+                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Tercatat</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -818,13 +886,27 @@ export default function DailyMovement() {
 
       <FormModal
         open={showForm}
-        onClose={() => setShowForm(false)}
-        onSubmit={data => handleAddMovement(activeTab === 'izin' ? 'izin_keluar' : 'kunjungan_kerja', data)}
-        title={activeTab === 'izin' ? 'Ajukan Izin Keluar' : 'Tambah Kunjungan Kerja'}
+        onClose={() => { setShowForm(false); setEditingItem(null); }}
+        onSubmit={data => handleSaveMovement(activeTab === 'izin' ? 'izin_keluar' : 'kunjungan_kerja', data)}
+        title={editingItem
+          ? (activeTab === 'izin' ? 'Edit Izin Keluar' : 'Edit Kunjungan Kerja')
+          : (activeTab === 'izin' ? 'Ajukan Izin Keluar' : 'Tambah Kunjungan Kerja')}
         subtitle="Lengkapi formulir beserta estimasi waktu kembali"
         fields={activeTab === 'izin' ? fieldsIzin : fieldsKunjungan}
         cameraLabel={activeTab === 'izin' ? 'Foto Bukti Izin Keluar' : 'Foto Lokasi Kunjungan'}
-        submitLabel="Simpan Aktivitas"
+        submitLabel={editingItem ? 'Simpan Perubahan' : 'Simpan Aktivitas'}
+        initialData={editingItem}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Hapus Aktivitas?"
+        message="Apakah Anda yakin ingin menghapus data pergerakan ini?"
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        danger
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteMovement}
       />
 
       <ReturnModal

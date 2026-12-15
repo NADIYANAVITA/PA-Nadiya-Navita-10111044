@@ -309,6 +309,32 @@ export default function ProfilPage({ profile, onSaveProfile, onBackHome }) {
                   placeholder="Contoh: Staff Developer"
                 />
               </div>
+
+              {profile.bergabung_sejak && (
+                <div className="profil-field">
+                  <label>Bergabung Sejak</label>
+                  <input
+                    className="profil-pill-input"
+                    type="text"
+                    value={profile.bergabung_sejak}
+                    readOnly
+                    style={{ opacity: 0.8 }}
+                  />
+                </div>
+              )}
+
+              {profile.asal_instansi && (
+                <div className="profil-field">
+                  <label>Asal Instansi / Sekolah / Kampus</label>
+                  <input
+                    className="profil-pill-input"
+                    type="text"
+                    value={profile.asal_instansi}
+                    readOnly
+                    style={{ opacity: 0.8 }}
+                  />
+                </div>
+              )}
             </div>
 
             {profileStatus.text && (

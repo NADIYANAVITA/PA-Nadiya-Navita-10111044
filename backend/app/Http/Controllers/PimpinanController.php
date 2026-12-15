@@ -181,6 +181,9 @@ class PimpinanController extends Controller
             'jabatan' => ['required', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:50'],
             'alamat' => ['nullable', 'string', 'max:255'],
+            'nip' => ['nullable', 'string', 'max:50'],
+            'bergabung_sejak' => ['nullable', 'string', 'max:50'],
+            'asal_instansi' => ['nullable', 'string', 'max:255'],
             'role' => ['nullable', 'string', 'max:80'],
             'is_active' => ['nullable', 'boolean'],
             'pic_id' => ['nullable', 'integer', 'exists:users,id'],
@@ -207,6 +210,9 @@ class PimpinanController extends Controller
             'jabatan' => $data['jabatan'],
             'phone' => $data['phone'] ?? null,
             'alamat' => $data['alamat'] ?? null,
+            'nip' => $nipValue,
+            'bergabung_sejak' => !empty(trim((string) ($data['bergabung_sejak'] ?? ''))) ? trim((string) $data['bergabung_sejak']) : now()->toDateString(),
+            'asal_instansi' => !empty(trim((string) ($data['asal_instansi'] ?? ''))) ? trim((string) $data['asal_instansi']) : null,
         ]);
 
         return response()->json([
@@ -228,10 +234,17 @@ class PimpinanController extends Controller
             'jabatan' => ['required', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:50'],
             'alamat' => ['nullable', 'string', 'max:255'],
+            'nip' => ['nullable', 'string', 'max:50'],
+            'bergabung_sejak' => ['nullable', 'string', 'max:50'],
+            'asal_instansi' => ['nullable', 'string', 'max:255'],
             'role' => ['nullable', 'string', 'max:80'],
             'is_active' => ['nullable', 'boolean'],
             'pic_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
+
+        $nipValue = !empty(trim((string) ($data['nip'] ?? '')))
+            ? trim((string) $data['nip'])
+            : ($member->nip ?: ('TIM-' . now()->format('Y') . '-' . rand(100, 999)));
 
         $member->fill([
             'name' => $data['name'],
@@ -241,6 +254,9 @@ class PimpinanController extends Controller
             'jabatan' => $data['jabatan'],
             'phone' => $data['phone'] ?? $member->phone,
             'alamat' => $data['alamat'] ?? $member->alamat,
+            'nip' => $nipValue,
+            'bergabung_sejak' => array_key_exists('bergabung_sejak', $data) ? ($data['bergabung_sejak'] ?: null) : $member->bergabung_sejak,
+            'asal_instansi' => array_key_exists('asal_instansi', $data) ? ($data['asal_instansi'] ?: null) : $member->asal_instansi,
             'role' => !empty($data['role']) ? trim($data['role']) : $member->role,
             'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : $member->is_active,
             'pic_id' => array_key_exists('pic_id', $data) ? ($data['pic_id'] ? (int) $data['pic_id'] : null) : $member->pic_id,
@@ -452,7 +468,7 @@ class PimpinanController extends Controller
                     'alasan_terlambat' => $m->alasan_terlambat,
                     'status' => $m->status,
                     'melebihi_estimasi' => $melebihiEstimasi,
-                    'approval_status' => $m->approval_status ?? ($melebihiEstimasi ? 'Menunggu' : null),
+                    'approval_status' => $m->approval_status ?? (($m->jenis === 'izin_keluar' || $melebihiEstimasi) ? 'Menunggu' : null),
                     'approval_note' => $m->approval_note,
                     'approved_by' => $m->approved_by,
                     'approved_at' => $m->approved_at,
@@ -488,13 +504,14 @@ class PimpinanController extends Controller
         $movement->approved_at = now();
         $movement->save();
 
+        $label = $movement->jenis === 'izin_keluar' ? 'Izin Keluar' : 'Pergerakan Harian';
         AppNotification::create([
             'target_role' => 'Tim',
             'user_id' => $movement->user_id,
             'tipe' => 'aktivitas',
-            'judul' => "Pergerakan Melebihi Estimasi {$movement->approval_status}",
-            'pesan' => "Aktivitas tanggal {$movement->tanggal} (kembali {$movement->jam_kembali}, estimasi {$movement->jam_selesai}) telah {$movement->approval_status} oleh {$movement->approved_by}.",
-            'detail' => $movement->approval_note ?: ($movement->alasan_terlambat ?? ''),
+            'judul' => "{$label} {$movement->approval_status}",
+            'pesan' => "{$label} tanggal {$movement->tanggal} ({$movement->jam_mulai}–{$movement->jam_selesai} WIB) telah {$movement->approval_status} oleh {$movement->approved_by}.",
+            'detail' => $movement->approval_note ?: ($movement->alasan_terlambat ?? $movement->tujuan_alasan ?? ''),
             'target_link' => 'Pergerakan Harian',
             'is_read' => false,
         ]);
@@ -716,6 +733,49 @@ class PimpinanController extends Controller
                 'peningkatan' => $eval->peningkatan,
             ],
         ], 201);
+    }
+
+    public function evaluasiUpdate(Request $request, int $id): JsonResponse
+    {
+        $eval = Evaluation::findOrFail($id);
+
+        $data = $request->validate([
+            'periode' => ['required', 'string', 'max:60'],
+            'catatan' => ['required', 'string'],
+            'peningkatan' => ['nullable', 'string'],
+        ]);
+
+        $eval->periode = trim($data['periode']);
+        $eval->catatan = trim($data['catatan']);
+        $eval->peningkatan = trim((string) ($data['peningkatan'] ?? ''));
+        $eval->save();
+
+        $member = User::find($eval->user_id);
+
+        return response()->json([
+            'message' => 'Catatan evaluasi berhasil diperbarui.',
+            'evaluation' => [
+                'id' => $eval->id,
+                'user_id' => $eval->user_id,
+                'name' => $member?->name ?? 'Karyawan',
+                'divisi' => $member?->divisi ?? '—',
+                'periode' => $eval->periode,
+                'tanggal' => $eval->tanggal,
+                'evaluator' => $eval->evaluator_name,
+                'catatan' => $eval->catatan,
+                'peningkatan' => $eval->peningkatan,
+            ],
+        ]);
+    }
+
+    public function evaluasiDestroy(int $id): JsonResponse
+    {
+        $eval = Evaluation::findOrFail($id);
+        $eval->delete();
+
+        return response()->json([
+            'message' => 'Catatan evaluasi berhasil dihapus.',
+        ]);
     }
 
     public function divisionsIndex(): JsonResponse

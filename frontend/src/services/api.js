@@ -317,6 +317,19 @@ export function storeEvaluasiApi(payload) {
   }, 'Gagal menyimpan evaluasi tim.');
 }
 
+export function updateEvaluasiApi(id, payload) {
+  return requestJson(`/pimpinan/evaluasi/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  }, 'Gagal memperbarui catatan evaluasi.');
+}
+
+export function deleteEvaluasiApi(id) {
+  return requestJson(`/pimpinan/evaluasi/${id}`, {
+    method: 'DELETE',
+  }, 'Gagal menghapus catatan evaluasi.');
+}
+
 export function fetchDivisionsApi() {
   return requestJson('/pimpinan/divisions', {}, 'Gagal memuat data divisi.');
 }
@@ -421,6 +434,23 @@ export function createPergerakanApi(user, payload) {
       email: user?.email || null,
     }),
   }, 'Gagal menyimpan pergerakan harian.');
+}
+
+export function updatePergerakanApi(id, user, payload) {
+  return requestJson(`/pergerakan/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...payload,
+      user_id: user?.id || null,
+      email: user?.email || null,
+    }),
+  }, 'Gagal memperbarui pergerakan harian.');
+}
+
+export function deletePergerakanApi(id, user) {
+  return requestJson(`/pergerakan/${id}${buildUserQuery(user)}`, {
+    method: 'DELETE',
+  }, 'Gagal menghapus pergerakan harian.');
 }
 
 export function returnPergerakanApi(id, user, payload) {

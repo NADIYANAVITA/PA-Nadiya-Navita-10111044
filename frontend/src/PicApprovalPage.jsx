@@ -158,8 +158,8 @@ export default function PicApprovalPage({ profile, onDataUpdated }) {
 
   const pendingPengajuanCount = pengajuan.filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length;
   const pendingWfaCount = wfaRequests.filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
-  const overtimePergerakan = pergerakan.filter(m => m.melebihi_estimasi);
-  const pendingPergerakanCount = overtimePergerakan.filter(m => !m.approval_status || m.approval_status === 'Menunggu').length;
+  const approvablePergerakan = pergerakan.filter(m => m.jenis === 'izin_keluar' || m.melebihi_estimasi);
+  const pendingPergerakanCount = approvablePergerakan.filter(m => !m.approval_status || m.approval_status === 'Menunggu').length;
 
   return (
     <div className="page-body laporan-page">
@@ -208,7 +208,7 @@ export default function PicApprovalPage({ profile, onDataUpdated }) {
           Pulang WFA ({pendingWfaCount} menunggu)
         </button>
         <button type="button" className={`dm-tab ${activeTab === 'pergerakan' ? 'active' : ''}`} onClick={() => setActiveTab('pergerakan')}>
-          Pergerakan Melebihi Estimasi ({pendingPergerakanCount} butuh ACC)
+          Izin Keluar &amp; Pergerakan ({pendingPergerakanCount} butuh ACC)
         </button>
         <button type="button" className={`dm-tab ${activeTab === 'evaluasi' ? 'active' : ''}`} onClick={() => setActiveTab('evaluasi')}>
           Catatan Evaluasi
@@ -296,11 +296,11 @@ export default function PicApprovalPage({ profile, onDataUpdated }) {
               </div>
             )
           ) : activeTab === 'pergerakan' ? (
-            overtimePergerakan.length === 0 ? (
-              <div className="empty-state"><p>Belum ada pergerakan harian yang melebihi estimasi.</p></div>
+            approvablePergerakan.length === 0 ? (
+              <div className="empty-state"><p>Belum ada izin keluar atau pergerakan yang butuh persetujuan.</p></div>
             ) : (
               <div className="pim-list-col">
-                {overtimePergerakan.map(m => (
+                {approvablePergerakan.map(m => (
                   <div key={m.id} className="pim-row-card">
                     <div style={{ flex: 1 }}>
                       <div className="pim-row-head">

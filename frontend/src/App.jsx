@@ -8,6 +8,7 @@ import EvaluasiSaya from './EvaluasiSaya';
 import LaporanHarian from './LaporanHarian';
 import PengajuanPage from './PengajuanPage';
 import PicApprovalPage from './PicApprovalPage';
+import TopbarUserControls from './TopbarUserControls';
 import ConfirmModal from './ConfirmModal';
 import {
   fetchNotificationsApi,
@@ -20,7 +21,6 @@ import {
 import {
   NOTIF_EVENT,
   TIM_NOTIF_STORAGE_KEY,
-  formatJakartaTopbarClock,
   readStorageJson,
   writeStorageJson,
 } from './utils/workConfig';
@@ -238,7 +238,9 @@ export default function App({ onLogout }) {
     divisi: stored.divisi || 'Developer',
     jabatan: stored.jabatan || 'Staff Developer',
     nip: stored.nip || 'HR-2024-001',
-    bergabung: 'Maret 2022',
+    bergabung_sejak: stored.bergabung_sejak || '',
+    asal_instansi: stored.asal_instansi || '',
+    bergabung: stored.bergabung_sejak || 'Maret 2022',
     photo: stored.photo || null,
   });
 
@@ -355,7 +357,7 @@ export default function App({ onLogout }) {
         setIsPic(Boolean(res?.is_pic));
         const pgjPending = (res?.pengajuan || []).filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length;
         const wfaPending = (res?.wfa_requests || []).filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
-        const mvPending = (res?.pergerakan || []).filter(m => m.melebihi_estimasi && (!m.approval_status || m.approval_status === 'Menunggu')).length;
+        const mvPending = (res?.pergerakan || []).filter(m => (m.jenis === 'izin_keluar' || m.melebihi_estimasi) && (!m.approval_status || m.approval_status === 'Menunggu')).length;
         setPicPendingCount(pgjPending + wfaPending + mvPending);
       })
       .catch(() => {});
@@ -411,15 +413,6 @@ export default function App({ onLogout }) {
     setSidebarOpen(false);
     setNotifOpen(false);
   };
-
-  /* ================= DATE ================= */
-
-  const [dateStr, setDateStr] = useState(() => formatJakartaTopbarClock());
-
-  useEffect(() => {
-    const id = setInterval(() => setDateStr(formatJakartaTopbarClock()), 1000);
-    return () => clearInterval(id);
-  }, []);
 
   /* ================= RENDER ================= */
 
@@ -605,53 +598,15 @@ export default function App({ onLogout }) {
             </span>
           </div>
 
-          <div className="topbar-right" style={{ position: 'relative' }}>
-
-            <span className="topbar-date">
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="4" width="18" height="18" rx="3" />
-                <path d="M8 2v4M16 2v4M3 10h18" />
-              </svg>
-
-              <span>{dateStr}</span>
-            </span>
-
-            <button
-              type="button"
-              className="topbar-notif"
-              title="Notifikasi"
-              aria-label="Notifikasi"
-              onClick={() => setNotifOpen(prev => !prev)}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-
-              {unreadNotifCount > 0 && (
-                <span className="pim-notif-count">{unreadNotifCount}</span>
-              )}
-            </button>
-
-            {notifOpen && (
+          <TopbarUserControls
+            profile={profile}
+            subtitle={profile.jabatan || profile.divisi || 'Tim'}
+            unreadCount={unreadNotifCount}
+            notifOpen={notifOpen}
+            onToggleNotif={() => setNotifOpen(prev => !prev)}
+            onOpenProfile={() => selectMenu('Profil')}
+            onLogout={() => setConfirmLogout(true)}
+            notifPopover={(
               <div className="pim-notif-popover">
                 <div className="pim-notif-head">
                   <strong>Notifikasi Saya</strong>
@@ -695,25 +650,7 @@ export default function App({ onLogout }) {
                 </div>
               </div>
             )}
-
-            <button
-              type="button"
-              className="topbar-avatar-btn"
-              onClick={() => selectMenu('Profil')}
-              title="Profil saya"
-              aria-label="Profil saya"
-            >
-              {profile.photo ? (
-                <img
-                  src={profile.photo}
-                  alt={profile.name}
-                  className="topbar-avatar-img"
-                />
-              ) : (
-                initials
-              )}
-            </button>
-          </div>
+          />
         </header>
 
         {/* ================= HALAMAN ================= */}
@@ -758,7 +695,7 @@ export default function App({ onLogout }) {
                 setIsPic(Boolean(res?.is_pic));
                 const pgjPending = (res?.pengajuan || []).filter(p => ['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(p.status)).length;
                 const wfaPending = (res?.wfa_requests || []).filter(w => w.wfa_status === 'Menunggu Persetujuan').length;
-                const mvPending = (res?.pergerakan || []).filter(m => m.melebihi_estimasi && (!m.approval_status || m.approval_status === 'Menunggu')).length;
+                const mvPending = (res?.pergerakan || []).filter(m => (m.jenis === 'izin_keluar' || m.melebihi_estimasi) && (!m.approval_status || m.approval_status === 'Menunggu')).length;
                 setPicPendingCount(pgjPending + wfaPending + mvPending);
               }}
             />

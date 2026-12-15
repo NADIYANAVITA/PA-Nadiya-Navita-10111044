@@ -25,6 +25,8 @@ class AuthController extends Controller
             'divisi' => $user->divisi,
             'phone' => $user->phone,
             'nip' => $user->nip,
+            'bergabung_sejak' => $user->bergabung_sejak,
+            'asal_instansi' => $user->asal_instansi,
             'alamat' => $user->alamat,
             'photo' => $user->photo,
             'pic_id' => $user->pic_id,

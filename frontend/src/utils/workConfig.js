@@ -208,3 +208,52 @@ export function buildUserQrPayload(user) {
   const username = user.username || user.email || '';
   return `SIHADIR-QR|${id}|${nip}|${username}|${user.name || 'User'}`;
 }
+
+export function formatJakartaClockOnly(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const h = parts.find(p => p.type === 'hour')?.value || '00';
+    const m = parts.find(p => p.type === 'minute')?.value || '00';
+    const s = parts.find(p => p.type === 'second')?.value || '00';
+    return `${h}:${m}:${s}`;
+  } catch {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+  }
+}
+
+export const THEME_STORAGE_KEY = 'sihadir_theme_mode_v1';
+
+export function getStoredThemeMode() {
+  try {
+    const val = localStorage.getItem(THEME_STORAGE_KEY);
+    return val === 'light' || val === 'dark' || val === 'system' ? val : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function resolveTheme(mode) {
+  if (mode === 'dark' || mode === 'light') return mode;
+  try {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function applyThemeMode(mode) {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+  const resolved = resolveTheme(mode);
+  document.documentElement.setAttribute('data-theme', resolved);
+  return resolved;
+}

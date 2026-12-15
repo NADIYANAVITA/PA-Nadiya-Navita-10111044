@@ -3,6 +3,7 @@ import AccountQrCard from './AccountQrCard';
 import ConfirmModal from './ConfirmModal';
 import DocumentPreviewModal from './DocumentPreviewModal';
 import ProfilPage from './ProfilPage';
+import TopbarUserControls from './TopbarUserControls';
 import logoInit from './assets/logo-init.webp';
 import {
   createDivisionApi,
@@ -12,6 +13,7 @@ import {
   decidePimpinanPergerakanApi,
   decideWfaRequestApi,
   deleteDivisionApi,
+  deleteEvaluasiApi,
   deleteRoleApi,
   deleteTeamApi,
   fetchDivisionsApi,
@@ -29,6 +31,7 @@ import {
   readAllNotificationsApi,
   storeEvaluasiApi,
   updateDivisionApi,
+  updateEvaluasiApi,
   updateSettingsApi,
   updateTeamApi,
   assignPicApi,
@@ -39,7 +42,6 @@ import {
   PIMPINAN_NOTIF_STORAGE_KEY,
   TEAM_STORAGE_KEY,
   evaluateClockOutStatus,
-  formatJakartaTopbarClock,
   getJakartaTodayISO,
   getScheduleForDate,
   isMarketingScopeMember,
@@ -650,6 +652,8 @@ export default function PimpinanApp({ user, onLogout }) {
     divisi: '',
     phone: '',
     nip: '',
+    bergabung_sejak: '',
+    asal_instansi: '',
     alamat: '',
     role: 'Tim',
     is_active: true,
@@ -697,6 +701,8 @@ export default function PimpinanApp({ user, onLogout }) {
   const [laporanMemberFilter, setLaporanMemberFilter] = useState('Semua');
 
   const [evaluations, setEvaluations] = useState(() => readStorageJson(EVAL_STORAGE_KEY, DEFAULT_EVALUATIONS));
+  const [editingEvalId, setEditingEvalId] = useState(null);
+  const [evalToDelete, setEvalToDelete] = useState(null);
   const [evalForm, setEvalForm] = useState({
     user_id: String(DEFAULT_TEAM[0].id),
     periode: 'Desember 2026',
@@ -907,12 +913,6 @@ export default function PimpinanApp({ user, onLogout }) {
   );
 
   const initials = getInitials(profile.name);
-  const [dateStr, setDateStr] = useState(() => formatJakartaTopbarClock());
-
-  useEffect(() => {
-    const id = setInterval(() => setDateStr(formatJakartaTopbarClock()), 1000);
-    return () => clearInterval(id);
-  }, []);
 
   const selectMenu = (id) => {
     setActiveMenu(id);
@@ -1066,6 +1066,8 @@ export default function PimpinanApp({ user, onLogout }) {
       divisi: defaultDiv,
       phone: '',
       nip: generateNextNip(teamList, defaultDiv),
+      bergabung_sejak: TODAY_ISO,
+      asal_instansi: '',
       alamat: '',
       role: 'Tim',
       is_active: true,
@@ -1115,6 +1117,8 @@ export default function PimpinanApp({ user, onLogout }) {
       divisi: member.divisi || '',
       phone: member.phone || '',
       nip: member.nip || generateNextNip(teamList, member.divisi || ''),
+      bergabung_sejak: member.bergabung_sejak || '',
+      asal_instansi: member.asal_instansi || '',
       alamat: member.alamat || '',
       role: member.role || 'Tim',
       is_active: member.is_active !== undefined ? Boolean(member.is_active) : true,
@@ -1160,6 +1164,8 @@ export default function PimpinanApp({ user, onLogout }) {
       jabatan: memberForm.jabatan.trim(),
       phone: memberForm.phone.trim(),
       nip: memberForm.nip.trim(),
+      bergabung_sejak: memberForm.bergabung_sejak.trim(),
+      asal_instansi: memberForm.asal_instansi.trim(),
       alamat: memberForm.alamat.trim(),
       role: memberForm.role || 'Tim',
       is_active: Boolean(memberForm.is_active),
@@ -1426,9 +1432,11 @@ export default function PimpinanApp({ user, onLogout }) {
         return;
       }
     }
-    setPengajuanList(prev =>
-      prev.map(p => (p.id === item.id ? { ...p, status: 'Disetujui', alasan_penolakan: null } : p))
-    );
+    const nextList = pengajuanList.map(p => (p.id === item.id ? { ...p, status: 'Disetujui', alasan_penolakan: null } : p));
+    setPengajuanList(nextList);
+    if (!isMarketingDirector) {
+      writeStorageJson(PENGAJUAN_STORAGE_KEY, nextList);
+    }
     pushLocalTimNotification({
       user_id: item.user_id,
       email: item.email,
@@ -1468,11 +1476,13 @@ export default function PimpinanApp({ user, onLogout }) {
       }
     }
 
-    setPengajuanList(prev =>
-      prev.map(p =>
-        p.id === rejectModalTarget.id ? { ...p, status: 'Ditolak', alasan_penolakan: reason } : p
-      )
+    const nextList = pengajuanList.map(p =>
+      p.id === rejectModalTarget.id ? { ...p, status: 'Ditolak', alasan_penolakan: reason } : p
     );
+    setPengajuanList(nextList);
+    if (!isMarketingDirector) {
+      writeStorageJson(PENGAJUAN_STORAGE_KEY, nextList);
+    }
     pushLocalTimNotification({
       user_id: rejectModalTarget.user_id,
       email: rejectModalTarget.email,
@@ -1567,6 +1577,24 @@ export default function PimpinanApp({ user, onLogout }) {
     };
 
     try {
+      if (editingEvalId) {
+        const res = await updateEvaluasiApi(editingEvalId, {
+          periode: payload.periode,
+          catatan: payload.catatan,
+          peningkatan: payload.peningkatan,
+        });
+        const updatedEval = res?.evaluation
+          ? { ...res.evaluation, email: targetMember?.email || '' }
+          : { ...savedEval, id: editingEvalId };
+        const nextEvals = evaluations.map(ev => (ev.id === editingEvalId ? updatedEval : ev));
+        setEvaluations(nextEvals);
+        writeStorageJson(EVAL_STORAGE_KEY, nextEvals);
+        setEditingEvalId(null);
+        setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+        notifyToast('Catatan evaluasi berhasil diperbarui.');
+        return;
+      }
+
       const res = await storeEvaluasiApi(payload);
       if (res.evaluation) {
         savedEval = { ...res.evaluation, email: targetMember?.email || '' };
@@ -1594,6 +1622,38 @@ export default function PimpinanApp({ user, onLogout }) {
 
     setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
     notifyToast(`Catatan evaluasi untuk ${savedEval.name} berhasil dikirim.`);
+  };
+
+  const handleEditEvaluation = (ev) => {
+    setEditingEvalId(ev.id);
+    setEvalForm({
+      user_id: String(ev.user_id || activeEvalMemberId),
+      periode: ev.periode || settings.periode_evaluasi,
+      catatan: ev.catatan || '',
+      peningkatan: ev.peningkatan || '',
+    });
+  };
+
+  const handleConfirmDeleteEvaluation = async () => {
+    if (!evalToDelete) return;
+    try {
+      await deleteEvaluasiApi(evalToDelete.id);
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        notifyToast(err.message || 'Gagal menghapus catatan evaluasi.');
+        setEvalToDelete(null);
+        return;
+      }
+    }
+    const nextEvals = evaluations.filter(ev => ev.id !== evalToDelete.id);
+    setEvaluations(nextEvals);
+    writeStorageJson(EVAL_STORAGE_KEY, nextEvals);
+    if (editingEvalId === evalToDelete.id) {
+      setEditingEvalId(null);
+      setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+    }
+    notifyToast('Catatan evaluasi berhasil dihapus.');
+    setEvalToDelete(null);
   };
 
   /* ================= HANDLERS: PENGATURAN ================= */
@@ -1803,26 +1863,15 @@ export default function PimpinanApp({ user, onLogout }) {
             </span>
           </div>
 
-          <div className="topbar-right" style={{ position: 'relative' }}>
-            <span className="topbar-date">
-              <span>{dateStr}</span>
-            </span>
-
-            <button
-              type="button"
-              className="topbar-notif"
-              title="Notifikasi"
-              aria-label="Notifikasi"
-              onClick={() => setNotifOpen(prev => !prev)}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-              {unreadCount > 0 && <span className="pim-notif-count">{unreadCount}</span>}
-            </button>
-
-            {notifOpen && (
+          <TopbarUserControls
+            profile={profile}
+            subtitle={profile.jabatan || 'Pimpinan'}
+            unreadCount={unreadCount}
+            notifOpen={notifOpen}
+            onToggleNotif={() => setNotifOpen(prev => !prev)}
+            onOpenProfile={() => selectMenu('Profil')}
+            onLogout={() => setConfirmLogout(true)}
+            notifPopover={(
               <div className="pim-notif-popover">
                 <div className="pim-notif-head">
                   <strong>Notifikasi {profile.jabatan}</strong>
@@ -1846,21 +1895,7 @@ export default function PimpinanApp({ user, onLogout }) {
                 </div>
               </div>
             )}
-
-            <button
-              type="button"
-              className="topbar-avatar-btn"
-              onClick={() => selectMenu('Profil')}
-              title="Profil Pimpinan"
-              aria-label="Profil Pimpinan"
-            >
-              {profile.photo ? (
-                <img src={profile.photo} alt={profile.name} className="topbar-avatar-img" />
-              ) : (
-                initials
-              )}
-            </button>
-          </div>
+          />
         </header>
 
         {toast && <div className="pim-toast">{toast}</div>}
@@ -2034,8 +2069,18 @@ export default function PimpinanApp({ user, onLogout }) {
                               <span className="pim-pill pim-pill-lavender">{m.divisi || '—'}</span>
                               <div className="pim-muted" style={{ fontSize: '0.78rem', marginTop: 4 }}>{m.jabatan || '—'}</div>
                               {m.pic_name && (
-                                <div className="pim-muted" style={{ fontSize: '0.74rem', marginTop: 2, color: '#4f46e5' }}>
+                                <div className="pim-muted" style={{ fontSize: '0.74rem', marginTop: 2, color: 'var(--primary)' }}>
                                   PIC: {m.pic_name}
+                                </div>
+                              )}
+                              {m.asal_instansi && (
+                                <div className="pim-muted" style={{ fontSize: '0.74rem', marginTop: 2 }}>
+                                  Instansi: {m.asal_instansi}
+                                </div>
+                              )}
+                              {m.bergabung_sejak && (
+                                <div className="pim-muted" style={{ fontSize: '0.72rem', marginTop: 2 }}>
+                                  Bergabung: {m.bergabung_sejak}
                                 </div>
                               )}
                             </td>
@@ -2363,7 +2408,9 @@ export default function PimpinanApp({ user, onLogout }) {
                             m.melebihi_estimasi ||
                             (m.jam_kembali && m.jam_kembali !== '—' && m.jam_selesai && m.jam_selesai !== '—' && m.jam_kembali > m.jam_selesai)
                           );
-                          const appStatus = m.approval_status || (isOvertime ? 'Menunggu' : null);
+                          const isIzinKeluar = m.jenis === 'izin_keluar';
+                          const needsAccBadge = isOvertime || isIzinKeluar;
+                          const appStatus = m.approval_status || (needsAccBadge ? 'Menunggu' : null);
                           return (
                           <tr key={m.id}>
                             <td>
@@ -2379,15 +2426,15 @@ export default function PimpinanApp({ user, onLogout }) {
                               <div>Keluar: {m.jam_mulai} – {m.jam_selesai}</div>
                               <div className="pim-muted" style={{ fontSize: '0.78rem', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
                                 <span>Kembali: <strong>{m.jam_kembali || 'Belum kembali'}</strong></span>
-                                {isOvertime && appStatus === 'Disetujui' && (
+                                {needsAccBadge && appStatus === 'Disetujui' && (
                                   <span className="pim-pill pim-pill-success" style={{ fontSize: '0.7rem' }}>✓ Di-ACC</span>
                                 )}
-                                {isOvertime && appStatus === 'Ditolak' && (
+                                {needsAccBadge && appStatus === 'Ditolak' && (
                                   <span className="pim-pill pim-pill-danger" style={{ fontSize: '0.7rem', fontWeight: 700 }}>⚠ Tidak Di-ACC</span>
                                 )}
-                                {isOvertime && (!appStatus || appStatus === 'Menunggu') && (
+                                {needsAccBadge && (!appStatus || appStatus === 'Menunggu') && (
                                   <span className="pim-pill" style={{ fontSize: '0.7rem', fontWeight: 700, background: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b' }}>
-                                    ⚠ Butuh ACC
+                                    {isOvertime ? '⚠ Butuh ACC (Telat)' : '⚠ Butuh ACC'}
                                   </span>
                                 )}
                               </div>
@@ -2428,7 +2475,7 @@ export default function PimpinanApp({ user, onLogout }) {
                                 >
                                   Aktivitas
                                 </button>
-                                {isOvertime && (!appStatus || appStatus === 'Menunggu') && (
+                                {needsAccBadge && (!appStatus || appStatus === 'Menunggu') && (
                                   <>
                                     <button
                                       type="button"
@@ -2548,15 +2595,7 @@ export default function PimpinanApp({ user, onLogout }) {
                             <button
                               type="button"
                               className="pim-btn-sm sky"
-                              onClick={() => setPreviewMedia({
-                                title: `Lampiran ${item.jenis} — ${item.name}`,
-                                subtitle: `${item.dokumen.name} (${item.dokumen.size || 'Lampiran'})`,
-                                imageUrl: item.dokumen.dataUrl && item.dokumen.type?.startsWith('image/')
-                                  ? item.dokumen.dataUrl
-                                  : null,
-                                fileDataUrl: item.dokumen.dataUrl,
-                                fileName: item.dokumen.name,
-                              })}
+                              onClick={() => setPreviewDoc(item.dokumen)}
                             >
                               Lampiran
                             </button>
@@ -2762,9 +2801,23 @@ export default function PimpinanApp({ user, onLogout }) {
                       />
                     </div>
 
-                    <button type="submit" className="btn btn-primary">
-                      Simpan &amp; Kirim ke Akun Tim
-                    </button>
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button type="submit" className="btn btn-primary">
+                        {editingEvalId ? 'Simpan Perubahan Evaluasi' : 'Simpan & Kirim ke Akun Tim'}
+                      </button>
+                      {editingEvalId && (
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => {
+                            setEditingEvalId(null);
+                            setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+                          }}
+                        >
+                          Batal Edit
+                        </button>
+                      )}
+                    </div>
                   </form>
                 </div>
 
@@ -2785,13 +2838,29 @@ export default function PimpinanApp({ user, onLogout }) {
                             <div className="pim-subline">{ev.divisi} · {ev.tanggal}</div>
                             <p className="pim-desc">{ev.catatan}</p>
                           </div>
-                          <button
-                            type="button"
-                            className="pim-btn-sm"
-                            onClick={() => setDetailModal({ type: 'evaluasi', data: ev })}
-                          >
-                            Lihat Detail
-                          </button>
+                          <div className="pim-actions-row">
+                            <button
+                              type="button"
+                              className="pim-btn-sm"
+                              onClick={() => setDetailModal({ type: 'evaluasi', data: ev })}
+                            >
+                              Detail
+                            </button>
+                            <button
+                              type="button"
+                              className="pim-btn-sm sky"
+                              onClick={() => handleEditEvaluation(ev)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="pim-btn-sm danger"
+                              onClick={() => setEvalToDelete(ev)}
+                            >
+                              Hapus
+                            </button>
+                          </div>
                         </div>
                     ))}
                   </div>
@@ -3253,7 +3322,7 @@ export default function PimpinanApp({ user, onLogout }) {
                   </select>
                 </div>
                 <div className="profile-form-group">
-                  <label>PIC Tim / Pembimbing (Opsional, untuk PKL/Magang)</label>
+                  <label>PIC Tim</label>
                   <select
                     className="profile-input"
                     value={memberForm.pic_id}
@@ -3268,6 +3337,28 @@ export default function PimpinanApp({ user, onLogout }) {
                         </option>
                       ))}
                   </select>
+                </div>
+                <div className="profile-form-group">
+                  <label>Bergabung Sejak</label>
+                  <input
+                    type="date"
+                    className="profile-input"
+                    value={memberForm.bergabung_sejak}
+                    onChange={e => setMemberForm(prev => ({ ...prev, bergabung_sejak: e.target.value }))}
+                  />
+                </div>
+                <div className="profile-form-group">
+                  <label>
+                    Asal Instansi{' '}
+                    {['pkl', 'magang'].includes((memberForm.jabatan || '').toLowerCase()) ? '*' : '(Untuk PKL / Magang)'}
+                  </label>
+                  <input
+                    type="text"
+                    className="profile-input"
+                    placeholder="Masukkan nama instansi"
+                    value={memberForm.asal_instansi}
+                    onChange={e => setMemberForm(prev => ({ ...prev, asal_instansi: e.target.value }))}
+                  />
                 </div>
                 <div className="profile-form-group">
                   <label>Alamat</label>
@@ -3433,10 +3524,21 @@ export default function PimpinanApp({ user, onLogout }) {
                     <span className="pim-detail-label">No. Telepon</span>
                     <span className="pim-detail-value">{detailModal.data.phone || '—'}</span>
                   </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Bergabung Sejak</span>
+                    <span className="pim-detail-value">{detailModal.data.bergabung_sejak || '—'}</span>
+                  </div>
+                  <div className="pim-detail-item">
+                    <span className="pim-detail-label">Asal Instansi</span>
+                    <span className="pim-detail-value">{detailModal.data.asal_instansi || '—'}</span>
+                  </div>
                   <div className="pim-detail-item full">
                     <span className="pim-detail-label">Alamat</span>
                     <span className="pim-detail-value">{detailModal.data.alamat || '—'}</span>
                   </div>
+                </div>
+                <div style={{ marginTop: 14 }}>
+                  <AccountQrCard user={detailModal.data} compact />
                 </div>
                 <div className="modal-actions">
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModal(null)}>
@@ -3981,6 +4083,18 @@ export default function PimpinanApp({ user, onLogout }) {
         onConfirm={handleConfirmDeleteDivision}
       />
 
+      {/* KONFIRMASI HAPUS EVALUASI */}
+      <ConfirmModal
+        open={Boolean(evalToDelete)}
+        title="Hapus Catatan Evaluasi"
+        message={`Apakah Anda yakin ingin menghapus catatan evaluasi untuk ${evalToDelete?.name || ''}?`}
+        confirmLabel="Ya, Hapus"
+        cancelLabel="Batal"
+        danger
+        onCancel={() => setEvalToDelete(null)}
+        onConfirm={handleConfirmDeleteEvaluation}
+      />
+
       {/* KONFIRMASI LOGOUT PIMPINAN */}
       <ConfirmModal
         open={confirmLogout}
@@ -3997,61 +4111,8 @@ export default function PimpinanApp({ user, onLogout }) {
       />
 
       {/* MODAL PREVIEW DOKUMEN PENGAJUAN */}
-      {previewDoc && (
-        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={() => setPreviewDoc(null)} style={{ zIndex: 1200 }}>
-          <div className="modal-card" style={{ maxWidth: 680, width: '92%' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div>
-                <h3 className="modal-title" style={{ margin: 0 }}>{previewDoc.name || 'Dokumen Pendukung'}</h3>
-                {previewDoc.size && <div className="pim-subline">{previewDoc.size}</div>}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {previewDoc.dataUrl && (
-                  <a
-                    href={previewDoc.dataUrl}
-                    download={previewDoc.name || 'dokumen'}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Unduh
-                  </a>
-                )}
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewDoc(null)}>
-                  Tutup
-                </button>
-              </div>
-            </div>
-            {previewDoc.dataUrl ? (
-              previewDoc.type?.startsWith('image/') ? (
-                <div style={{ textAlign: 'center', maxHeight: '65vh', overflow: 'auto' }}>
-                  <img
-                    src={previewDoc.dataUrl}
-                    alt={previewDoc.name}
-                    style={{ maxWidth: '100%', maxHeight: '62vh', borderRadius: 8 }}
-                  />
-                </div>
-              ) : previewDoc.type === 'application/pdf' ? (
-                <iframe
-                  src={previewDoc.dataUrl}
-                  title={previewDoc.name}
-                  style={{ width: '100%', height: '65vh', border: '1px solid #e2e8f0', borderRadius: 8 }}
-                />
-              ) : (
-                <div style={{ padding: 20, textAlign: 'center' }}>
-                  <p>Format dokumen ({previewDoc.type || 'tidak diketahui'}) tidak dapat dipratinjau langsung.</p>
-                  <a href={previewDoc.dataUrl} download={previewDoc.name} className="btn btn-primary">
-                    Unduh Dokumen
-                  </a>
-                </div>
-              )
-            ) : (
-              <div style={{ padding: 20, textAlign: 'center', color: '#64748b' }}>
-                Data pratinjau dokumen tidak tersedia.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
     </div>
   );
-  }
+}
   

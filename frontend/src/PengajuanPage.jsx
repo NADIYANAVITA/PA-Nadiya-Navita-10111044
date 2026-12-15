@@ -463,7 +463,7 @@ export default function PengajuanPage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp,image/*,application/pdf"
+                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 className="profil-file-input"
                 onChange={handleFileChange}
               />
@@ -513,7 +513,7 @@ export default function PengajuanPage() {
                     <polyline points="17 8 12 3 7 8" />
                     <line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
-                  <span>Unggah surat dokter / lampiran pendukung (PDF, JPG, PNG — Opsional)</span>
+                  <span>Unggah surat dokter / lampiran pendukung (PDF, Word .doc/.docx, JPG, PNG — Opsional)</span>
                 </button>
               )}
             </div>

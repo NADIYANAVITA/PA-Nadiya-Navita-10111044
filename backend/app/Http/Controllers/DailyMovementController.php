@@ -43,6 +43,11 @@ class DailyMovementController extends Controller
             && $m->jam_kembali !== '—' && $m->jam_selesai !== '—'
             && $m->jam_kembali > $m->jam_selesai;
 
+        $approvalStatus = $m->approval_status;
+        if (!$approvalStatus && ($m->jenis === 'izin_keluar' || $melebihiEstimasi)) {
+            $approvalStatus = 'Menunggu';
+        }
+
         return [
             'id' => $m->id,
             'user_id' => $m->user_id,
@@ -55,7 +60,7 @@ class DailyMovementController extends Controller
             'alasan_terlambat' => $m->alasan_terlambat,
             'status' => $m->status,
             'melebihi_estimasi' => $melebihiEstimasi,
-            'approval_status' => $m->approval_status ?? ($melebihiEstimasi ? 'Menunggu' : null),
+            'approval_status' => $approvalStatus,
             'approval_note' => $m->approval_note,
             'approved_by' => $m->approved_by,
             'foto_bukti' => $m->foto_bukti,
@@ -95,6 +100,8 @@ class DailyMovementController extends Controller
             'foto_bukti' => ['nullable', 'string'],
         ]);
 
+        $isIzinKeluar = $data['jenis'] === 'izin_keluar';
+
         $movement = DailyMovement::create([
             'user_id' => $user->id,
             'tanggal' => $data['tanggal'],
@@ -103,14 +110,103 @@ class DailyMovementController extends Controller
             'jam_selesai' => $data['jam_selesai'],
             'jam_kembali' => null,
             'tujuan_alasan' => trim($data['tujuan_alasan']),
-            'status' => $data['jenis'] === 'izin_keluar' ? 'Di Luar Kantor' : 'Berlangsung',
+            'status' => $isIzinKeluar ? 'Di Luar Kantor' : 'Berlangsung',
+            'approval_status' => $isIzinKeluar ? 'Menunggu' : null,
             'foto_bukti' => $data['foto_bukti'] ?? null,
         ]);
 
+        if ($isIzinKeluar) {
+            AppNotification::create([
+                'target_role' => 'Pimpinan',
+                'user_id' => $user->id,
+                'tipe' => 'aktivitas',
+                'judul' => 'Pengajuan Izin Keluar Baru',
+                'pesan' => "{$user->name} mengajukan izin keluar ({$data['jam_mulai']}–{$data['jam_selesai']} WIB).",
+                'detail' => "Alasan: {$movement->tujuan_alasan}",
+                'target_link' => 'Pergerakan Harian',
+                'is_read' => false,
+            ]);
+
+            if (!empty($user->pic_id)) {
+                AppNotification::create([
+                    'target_role' => 'Tim',
+                    'user_id' => $user->pic_id,
+                    'tipe' => 'aktivitas',
+                    'judul' => 'Pengajuan Izin Keluar Tim Bimbingan',
+                    'pesan' => "{$user->name} mengajukan izin keluar ({$data['jam_mulai']}–{$data['jam_selesai']} WIB).",
+                    'detail' => "Alasan: {$movement->tujuan_alasan}",
+                    'target_link' => 'Approval PIC',
+                    'is_read' => false,
+                ]);
+            }
+        }
+
         return response()->json([
-            'message' => 'Pergerakan harian berhasil dicatat.',
+            'message' => $isIzinKeluar
+                ? 'Pengajuan izin keluar berhasil dicatat dan menunggu ACC Pimpinan/PIC.'
+                : 'Pergerakan harian berhasil dicatat.',
             'movement' => self::serializeMovement($movement),
         ], 201);
+    }
+
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'User tidak ditemukan.'], 401);
+        }
+
+        $movement = DailyMovement::where('id', $id)->where('user_id', $user->id)->first();
+        if (!$movement) {
+            return response()->json(['message' => 'Data pergerakan tidak ditemukan.'], 404);
+        }
+
+        if ($movement->status === 'Selesai') {
+            return response()->json(['message' => 'Aktivitas yang sudah selesai tidak dapat diubah.'], 422);
+        }
+
+        $data = $request->validate([
+            'tanggal' => ['required', 'date'],
+            'jam_mulai' => ['required', 'string', 'max:20'],
+            'jam_selesai' => ['required', 'string', 'max:20'],
+            'tujuan_alasan' => ['required', 'string', 'max:500'],
+            'foto_bukti' => ['nullable', 'string'],
+        ]);
+
+        $movement->tanggal = $data['tanggal'];
+        $movement->jam_mulai = $data['jam_mulai'];
+        $movement->jam_selesai = $data['jam_selesai'];
+        $movement->tujuan_alasan = trim($data['tujuan_alasan']);
+        if (array_key_exists('foto_bukti', $data) && $data['foto_bukti']) {
+            $movement->foto_bukti = $data['foto_bukti'];
+        }
+        $movement->save();
+
+        return response()->json([
+            'message' => 'Data pergerakan berhasil diperbarui.',
+            'movement' => self::serializeMovement($movement),
+        ]);
+    }
+
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $user = $this->resolveUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'User tidak ditemukan.'], 401);
+        }
+
+        $movement = DailyMovement::where('id', $id)->where('user_id', $user->id)->first();
+        if (!$movement) {
+            return response()->json(['message' => 'Data pergerakan tidak ditemukan.'], 404);
+        }
+
+        if ($movement->status === 'Selesai') {
+            return response()->json(['message' => 'Aktivitas yang sudah selesai tidak dapat dihapus.'], 422);
+        }
+
+        $movement->delete();
+
+        return response()->json(['message' => 'Data pergerakan berhasil dihapus.']);
     }
 
     public function markReturned(Request $request, int $id): JsonResponse
@@ -146,7 +242,9 @@ class DailyMovementController extends Controller
         $movement->foto_kembali = $data['foto_kembali'] ?? $movement->foto_kembali;
         $movement->status = 'Selesai';
         $movement->alasan_terlambat = $melebihiEstimasi ? $alasanTerlambat : null;
-        $movement->approval_status = $melebihiEstimasi ? 'Menunggu' : null;
+        if ($melebihiEstimasi) {
+            $movement->approval_status = 'Menunggu';
+        }
         $movement->save();
 
         if ($melebihiEstimasi) {
@@ -177,7 +275,7 @@ class DailyMovementController extends Controller
 
         return response()->json([
             'message' => $melebihiEstimasi
-                ? 'Jam kembali tercatat. Karena melebihi estimasi, pengajuan diteruskan ke PIC/Pimpinan untuk di-ACC.'
+                ? 'Jam kembali tercatat. Karena melebihi estimasi, butuh ACC PIC/Pimpinan.'
                 : 'Kembali ke kantor berhasil dicatat.',
             'movement' => self::serializeMovement($movement),
         ]);

@@ -29,6 +29,8 @@ class User extends Authenticatable
         'divisi',
         'phone',
         'nip',
+        'bergabung_sejak',
+        'asal_instansi',
         'alamat',
         'photo',
         'api_token',
