@@ -31,6 +31,13 @@ class Attendance extends Model
         'keterlambatan_alasan',
         'foto',
         'foto_keluar',
+
+        // Persetujuan pulang lebih awal
+        'early_leave_reason',
+        'early_leave_request_time',
+        'early_leave_status',
+        'early_leave_rejection_note',
+        'early_leave_approved_by',
     ];
 
     public function user(): BelongsTo

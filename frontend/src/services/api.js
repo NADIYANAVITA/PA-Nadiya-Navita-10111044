@@ -98,6 +98,27 @@ export async function verifyOtpApi(email, otp) {
   return data;
 }
 
+export async function resetPasswordApi(email, token, password, password_confirmation) {
+  const response = await fetch(`${API_URL}/reset-password`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      email,
+      token,
+      password,
+      password_confirmation,
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Gagal mengubah password.');
+  }
+
+  return data;
+}
+
 export async function fetchProfileApi(user) {
   const response = await fetch(`${API_URL}/profile${buildUserQuery(user)}`, {
     headers: authHeaders(),

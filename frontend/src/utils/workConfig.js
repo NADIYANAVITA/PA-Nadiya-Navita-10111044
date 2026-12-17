@@ -20,9 +20,9 @@ export const DEFAULT_SETTINGS = {
   batas_lembur_menit: 15,
   kuota_cuti_tahunan: 12,
   nama_kantor: 'Kantor Pusat PT Init Solusi Digital',
-  latitude: '-6.208763',
-  longitude: '106.845599',
-  radius_meter: 150,
+  latitude: '-6.743926855855042',
+  longitude: '108.55097666587776',
+  radius_meter: 50,
   periode_evaluasi: 'Desember 2026',
 };
 

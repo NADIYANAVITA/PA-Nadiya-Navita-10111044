@@ -5,22 +5,22 @@
 
 :root {
   /* Init Solusi Digital Brand Palette (Blue + Orange + Charcoal) */
-  --primary:        #1d70d1;
-  --primary-deep:   #1456a3;
-  --primary-dark:   #0f4485;
-  --primary-light:  #eaf3ff;
-  --primary-muted:  rgba(29, 112, 209, 0.22);
-  --brand-orange:   #f26b21;
-  --brand-orange-deep: #d95814;
-  --brand-orange-light: #fff2ea;
-  --brand-charcoal: #363839;
+  --primary:        #246CC8;
+  --primary-deep:   #1957A5;
+  --primary-dark:   #144782;
+  --primary-light:  #EAF2FC;
+  --primary-muted:  rgba(36, 108, 200, 0.22);
+  --brand-orange:   #F5782E;
+  --brand-orange-deep: #D95F1D;
+  --brand-orange-light: #FFF1E8;
+  --brand-charcoal: #393939;
 
   /* Soft Brand Accents */
-  --pastel-sky:      #e3f0ff;
-  --pastel-lavender: #eaf1ff;
-  --pastel-pink:     #ffede3;
+  --pastel-sky:      #EAF2FC;
+  --pastel-lavender: #EAF2FC;
+  --pastel-pink:     #FFF0E6;
   --pastel-mint:     #dcfce9;
-  --pastel-peach:    #fff0e5;
+  --pastel-peach:    #FFF0E6;
   --pastel-cream:    #fff9f4;
 
   /* Semantic */
@@ -42,21 +42,21 @@
   --info-border:    #bfdbfe;
 
   /* Neutrals */
-  --bg:             #f5f7fa;
-  --bg-secondary:   #edf2fa;
-  --white:          #ffffff;
-  --text:           #26282a;
-  --text-secondary: #565b63;
-  --text-muted:     #8a919e;
-  --muted:          #8a919e;
-  --border:         #e2e8f0;
-  --border-strong:  #cbd5e1;
+  --bg:             #EEF4FB;
+  --bg-secondary:   #E5EEF8;
+  --white:          #FFFFFF;
+  --text:           #393939;
+  --text-secondary: #565B63;
+  --text-muted:     #858C95;
+  --muted:          #858C95;
+  --border:         #DCE5EF;
+  --border-strong:  #C8D5E3;
 
   /* Sidebar (Clean Crisp White-Blue -> Warm Orange Tint) */
   --sidebar-bg:     #ffffff;
   --sidebar-width:  258px;
-  --sidebar-hover:  rgba(29, 112, 209, 0.08);
-  --sidebar-text:   #2d3136;
+  --sidebar-hover:  rgba(36, 108, 200, 0.08);
+  --sidebar-text:   #393939;
   --sidebar-muted:  #646b75;
 
   /* Shape */
@@ -68,11 +68,11 @@
 
   /* Elevation */
   --shadow-xs:      0 1px 2px rgba(30, 35, 71, 0.04);
-  --shadow-sm:      0 2px 6px rgba(30, 35, 71, 0.05), 0 3px 12px rgba(29, 112, 209, 0.06);
-  --shadow:         0 4px 12px rgba(30, 35, 71, 0.06), 0 8px 24px rgba(29, 112, 209, 0.08);
-  --shadow-md:      0 8px 20px rgba(30, 35, 71, 0.08), 0 12px 32px rgba(29, 112, 209, 0.10);
+  --shadow-sm:      0 2px 6px rgba(30, 35, 71, 0.05), 0 3px 12px rgba(36, 108, 200, 0.06);
+  --shadow:         0 4px 12px rgba(30, 35, 71, 0.06), 0 8px 24px rgba(36, 108, 200, 0.08);
+  --shadow-md:      0 8px 20px rgba(30, 35, 71, 0.08), 0 12px 32px rgba(36, 108, 200, 0.10);
   --shadow-lg:      0 24px 56px rgba(72, 82, 148, 0.18);
-  --shadow-primary: 0 8px 22px rgba(29, 112, 209, 0.34);
+  --shadow-primary: 0 8px 22px rgba(36, 108, 200, 0.34);
 
   /* Motion */
   --ease:     cubic-bezier(0.4, 0, 0.2, 1);
@@ -5815,4 +5815,60 @@ body {
 
 [data-theme="dark"] .stat-card .stat-chip {
   color: #ffffff !important;
+}
+
+/* =====================================
+   PERBAIKAN TABEL DATA TIM
+   ===================================== */
+
+/* Ukuran dan keterbacaan tulisan tabel */
+.pim-table {
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.pim-table th {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.pim-table td {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  vertical-align: middle;
+}
+
+/* Hover tema terang */
+.pim-table tbody tr:hover td {
+  background: #EAF2FC !important;
+  color: #263445 !important;
+}
+
+/* Hover tema gelap: cegah baris berubah putih */
+[data-theme="dark"] .pim-table tbody tr:hover td {
+  background: #2A3542 !important;
+  color: #F1F5F9 !important;
+}
+
+/* Tulisan pendukung di dalam tabel tema gelap */
+[data-theme="dark"] .pim-table td {
+  color: #E2E8F0;
+}
+
+/* Nama anggota lebih tegas */
+[data-theme="dark"] .pim-table-user {
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+/* Informasi tambahan tetap terbaca */
+[data-theme="dark"] .pim-table td small,
+[data-theme="dark"] .pim-table td p {
+  color: #B8C4D3;
+}
+
+/* Tombol aksi lebih mudah dibaca */
+.pim-table td button {
+  font-weight: 600;
 }

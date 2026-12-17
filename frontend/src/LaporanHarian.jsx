@@ -2,6 +2,42 @@ import { useEffect, useMemo, useState } from 'react';
 import ConfirmModal from './ConfirmModal';
 
 const STORAGE_KEY = 'sihadir_laporan_harian_v1';
+export function cekRealisasiHarian(tanggal) {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const tasks = raw ? JSON.parse(raw) : [];
+
+    const rencanaHariIni = tasks.filter(
+      t =>
+        t.date === tanggal &&
+        (t.source === 'rencana' || t.source === 'lanjutan')
+    );
+
+    if (rencanaHariIni.length === 0) {
+      return {
+        bolehAbsenPulang: false,
+        pesan: 'Belum ada rencana kegiatan hari ini.',
+      };
+    }
+
+    const belumDiisi = rencanaHariIni.filter(
+      t => !String(t.progressNote || '').trim()
+    );
+
+    return {
+      bolehAbsenPulang: belumDiisi.length === 0,
+      pesan:
+        belumDiisi.length > 0
+          ? `Masih ada ${belumDiisi.length} kegiatan yang belum diisi realisasinya.`
+          : '',
+    };
+  } catch {
+    return {
+      bolehAbsenPulang: false,
+      pesan: 'Gagal memeriksa realisasi kegiatan.',
+    };
+  }
+}
 
 const STATUS_OPTIONS = ['Belum Selesai', 'Dalam Proses', 'Selesai'];
 

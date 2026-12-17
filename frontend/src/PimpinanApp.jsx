@@ -424,11 +424,12 @@ const DEFAULT_NOTIFICATIONS = [
   },
 ];
 
+
 const PIMPINAN_MENU = [
   { id: 'Dashboard', label: 'Dashboard' },
   { id: 'Data Tim', label: 'Data Tim' },
   { id: 'Presensi Tim', label: 'Presensi Tim' },
-  { id: 'Persetujuan WFA', label: 'Persetujuan WFA' },
+  { id: 'Persetujuan Absen Pulang', label: 'Persetujuan Pulang' },
   { id: 'Pergerakan Harian', label: 'Pergerakan Harian' },
   { id: 'Pengajuan', label: 'Pengajuan' },
   { id: 'Monitoring Laporan', label: 'Monitoring Laporan' },
@@ -440,7 +441,7 @@ const PIMPINAN_TITLES = {
   Dashboard: 'Dashboard Pimpinan',
   'Data Tim': 'Manajemen Data Tim',
   'Presensi Tim': 'Monitoring Presensi Tim',
-  'Persetujuan WFA': 'Persetujuan Absen Pulang WFA',
+  'Persetujuan Absen Pulang': 'Persetujuan Absen Pulang',
   'Pergerakan Harian': 'Pergerakan Harian Tim',
   Pengajuan: 'Persetujuan Pengajuan',
   'Monitoring Laporan': 'Monitoring Laporan Harian',
@@ -470,7 +471,7 @@ const PIMPINAN_ICONS = {
       <path d="m9 15 2 2 4-4" />
     </svg>
   ),
-  'Persetujuan WFA': (
+  'Persetujuan Absen Pulang': (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M9 11l3 3L22 4" />
       <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
@@ -591,6 +592,15 @@ function PasswordInput({ value, onChange, placeholder, required = false, minLeng
   );
 }
 
+function getClockOutRequestStatus(item) {
+  return (
+    item.request_status ||
+    (item.request_type === 'WFO_LEBIH_AWAL'
+      ? item.early_leave_status
+      : item.wfa_status) ||
+    'Menunggu Persetujuan'
+  );
+}
 export default function PimpinanApp({ user, onLogout }) {
   const [activeMenu, setActiveMenu] = useState('Dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -704,11 +714,12 @@ export default function PimpinanApp({ user, onLogout }) {
   const [editingEvalId, setEditingEvalId] = useState(null);
   const [evalToDelete, setEvalToDelete] = useState(null);
   const [evalForm, setEvalForm] = useState({
-    user_id: String(DEFAULT_TEAM[0].id),
+    user_id: '',
     periode: 'Desember 2026',
     catatan: '',
     peningkatan: '',
   });
+  const [evalDivision, setEvalDivision] = useState('');
 
   const [settings, setSettings] = useState(() => loadCachedSettings());
   const [previewMedia, setPreviewMedia] = useState(null);
@@ -1299,61 +1310,88 @@ export default function PimpinanApp({ user, onLogout }) {
     notifyToast('Anggota tim berhasil dihapus.');
   };
 
-  /* ================= HANDLERS: PERSETUJUAN WFA PULANG ================= */
+  /*
+  /* ================= HANDLERS: PERSETUJUAN ABSEN PULANG ================= */
+
+  
   const handleApproveWfa = async (reqItem) => {
-    const schedule = getScheduleForDate(reqItem, reqItem.tanggal, settings);
-    const jamPulang = reqItem.wfa_jam_request && reqItem.wfa_jam_request !== '—'
-      ? reqItem.wfa_jam_request
-      : new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
-    const statusPulang = evaluateClockOutStatus(jamPulang, schedule);
+    const isEarlyWfo = reqItem.request_type === 'WFO_LEBIH_AWAL';
+
+    const jamPulang = isEarlyWfo
+      ? reqItem.early_leave_request_time
+      : reqItem.wfa_jam_request;
 
     try {
-      await decideWfaRequestApi(reqItem.id, {
+      const result = await decideWfaRequestApi(reqItem.id, {
         status: 'WFA Disetujui',
+        request_type: isEarlyWfo ? 'WFO_LEBIH_AWAL' : 'WFA',
         catatan_penolakan: null,
         approved_by: `${profile.name} (${profile.jabatan})`,
       });
+
+      const statusPulang =
+        result?.status_pulang ??
+        result?.attendance?.status_pulang ??
+        result?.data?.status_pulang ??
+        null;
+
+      const nextWfa = wfaRequests.map(item =>
+        item.id === reqItem.id
+          ? {
+              ...item,
+              request_status: 'Disetujui',
+              ...(isEarlyWfo
+                ? {
+                    early_leave_status: 'Disetujui',
+                    early_leave_rejection_note: null,
+                  }
+                : {
+                    wfa_status: 'WFA Disetujui',
+                    wfa_catatan_penolakan: null,
+                  }),
+              keluar: result?.keluar ?? jamPulang,
+              status_pulang: statusPulang,
+            }
+          : item
+      );
+
+      setWfaRequests(nextWfa);
+      writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
+      window.dispatchEvent(new Event('sihadir_wfa_updated'));
+
+      setPresensiList(prev =>
+        prev.map(item =>
+          item.id === reqItem.id
+            ? {
+                ...item,
+                keluar: result?.keluar ?? jamPulang,
+                status_pulang: statusPulang,
+                ...(isEarlyWfo
+                  ? { early_leave_status: 'Disetujui' }
+                  : { wfa_status: 'WFA Disetujui' }),
+              }
+            : item
+        )
+      );
+
+      pushLocalTimNotification({
+        user_id: reqItem.user_id,
+        email: reqItem.email,
+        tipe: isEarlyWfo ? 'early_leave' : 'wfa',
+        judul: isEarlyWfo
+          ? 'Permohonan Pulang WFO Lebih Awal Disetujui'
+          : 'Absen Pulang WFA Disetujui',
+        pesan: `Pengajuan absen pulang tanggal ${reqItem.tanggal} pukul ${jamPulang} WIB telah disetujui.`,
+        detail: `Disetujui oleh ${profile.name} (${profile.jabatan}).`,
+        target_link: 'Absensi',
+      });
+
+      notifyToast(
+        `Pengajuan pulang ${isEarlyWfo ? 'WFO lebih awal' : 'WFA'} milik ${reqItem.name} disetujui.`
+      );
     } catch (err) {
-      if (!(err instanceof TypeError)) {
-        notifyToast(err.message || 'Gagal menyetujui pengajuan pulang WFA.');
-        return;
-      }
+      notifyToast(err.message || 'Gagal menyetujui pengajuan absen pulang.');
     }
-
-    const nextWfa = wfaRequests.map(w =>
-      w.id === reqItem.id
-        ? {
-            ...w,
-            wfa_status: 'WFA Disetujui',
-            wfa_catatan_penolakan: null,
-            keluar: jamPulang,
-            status_pulang: statusPulang,
-          }
-        : w
-    );
-    setWfaRequests(nextWfa);
-    writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
-    window.dispatchEvent(new Event('sihadir_wfa_updated'));
-
-    setPresensiList(prev =>
-      prev.map(p =>
-        p.id === reqItem.id
-          ? { ...p, wfa_status: 'WFA Disetujui', keluar: jamPulang, status_pulang: statusPulang }
-          : p
-      )
-    );
-
-    pushLocalTimNotification({
-      user_id: reqItem.user_id,
-      email: reqItem.email,
-      tipe: 'wfa',
-      judul: 'Absen Pulang WFA Disetujui',
-      pesan: `Pengajuan pulang WFA tanggal ${reqItem.tanggal} pukul ${jamPulang} WIB disetujui (${statusPulang}).`,
-      detail: `Disetujui oleh ${profile.name} (${profile.jabatan}). Alasan WFA: ${reqItem.wfa_alasan}`,
-      target_link: 'Absensi',
-    });
-
-    notifyToast(`Pulang WFA milik ${reqItem.name} disetujui.`);
   };
 
   const openRejectWfaModal = (reqItem) => {
@@ -1365,61 +1403,93 @@ export default function PimpinanApp({ user, onLogout }) {
   const handleSubmitWfaReject = async (e) => {
     e.preventDefault();
     if (!rejectWfaTarget) return;
+
     const reason = rejectWfaReason.trim();
+
     if (!reason) {
-      setRejectWfaError('Catatan penolakan wajib diisi sebelum menolak pengajuan WFA.');
+      setRejectWfaError('Catatan penolakan wajib diisi.');
       return;
     }
+
+    const isEarlyWfo =
+      rejectWfaTarget.request_type === 'WFO_LEBIH_AWAL';
 
     try {
       await decideWfaRequestApi(rejectWfaTarget.id, {
         status: 'WFA Ditolak',
+        request_type: isEarlyWfo ? 'WFO_LEBIH_AWAL' : 'WFA',
         catatan_penolakan: reason,
         approved_by: `${profile.name} (${profile.jabatan})`,
       });
+
+      const nextWfa = wfaRequests.map(item =>
+        item.id === rejectWfaTarget.id
+          ? {
+              ...item,
+              request_status: 'Ditolak',
+              ...(isEarlyWfo
+                ? {
+                    early_leave_status: 'Ditolak',
+                    early_leave_rejection_note: reason,
+                  }
+                : {
+                    wfa_status: 'WFA Ditolak',
+                    wfa_catatan_penolakan: reason,
+                  }),
+              keluar: '—',
+              status_pulang: null,
+            }
+          : item
+      );
+
+      setWfaRequests(nextWfa);
+      writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
+      window.dispatchEvent(new Event('sihadir_wfa_updated'));
+
+      setPresensiList(prev =>
+        prev.map(item =>
+          item.id === rejectWfaTarget.id
+            ? {
+                ...item,
+                keluar: '—',
+                status_pulang: null,
+                ...(isEarlyWfo
+                  ? {
+                      early_leave_status: 'Ditolak',
+                      early_leave_rejection_note: reason,
+                    }
+                  : {
+                      wfa_status: 'WFA Ditolak',
+                      wfa_catatan_penolakan: reason,
+                    }),
+              }
+            : item
+        )
+      );
+
+      pushLocalTimNotification({
+        user_id: rejectWfaTarget.user_id,
+        email: rejectWfaTarget.email,
+        tipe: isEarlyWfo ? 'early_leave' : 'wfa',
+        judul: isEarlyWfo
+          ? 'Permohonan Pulang WFO Lebih Awal Ditolak'
+          : 'Absen Pulang WFA Ditolak',
+        pesan: `Pengajuan absen pulang tanggal ${rejectWfaTarget.tanggal} ditolak.`,
+        detail: `Catatan penolakan dari ${profile.name} (${profile.jabatan}): ${reason}`,
+        target_link: 'Absensi',
+      });
+
+      notifyToast(
+        `Pengajuan pulang ${isEarlyWfo ? 'WFO lebih awal' : 'WFA'} milik ${rejectWfaTarget.name} ditolak.`
+      );
+
+      setRejectWfaTarget(null);
+      setRejectWfaReason('');
     } catch (err) {
-      if (!(err instanceof TypeError)) {
-        setRejectWfaError(err.message || 'Gagal menolak pengajuan pulang WFA.');
-        return;
-      }
+      setRejectWfaError(
+        err.message || 'Gagal menolak pengajuan absen pulang.'
+      );
     }
-
-    const nextWfa = wfaRequests.map(w =>
-      w.id === rejectWfaTarget.id
-        ? {
-            ...w,
-            wfa_status: 'WFA Ditolak',
-            wfa_catatan_penolakan: reason,
-            keluar: '—',
-            status_pulang: null,
-          }
-        : w
-    );
-    setWfaRequests(nextWfa);
-    writeStorageJson(WFA_REQUESTS_KEY, nextWfa);
-    window.dispatchEvent(new Event('sihadir_wfa_updated'));
-
-    setPresensiList(prev =>
-      prev.map(p =>
-        p.id === rejectWfaTarget.id
-          ? { ...p, wfa_status: 'WFA Ditolak', wfa_catatan_penolakan: reason, keluar: '—' }
-          : p
-      )
-    );
-
-    pushLocalTimNotification({
-      user_id: rejectWfaTarget.user_id,
-      email: rejectWfaTarget.email,
-      tipe: 'wfa',
-      judul: 'Absen Pulang WFA Ditolak',
-      pesan: `Pengajuan pulang WFA tanggal ${rejectWfaTarget.tanggal} ditolak. Anda wajib melakukan absen pulang WFO.`,
-      detail: `Catatan penolakan (${profile.name} · ${profile.jabatan}): ${reason}`,
-      target_link: 'Absensi',
-    });
-
-    notifyToast(`Pulang WFA milik ${rejectWfaTarget.name} ditolak.`);
-    setRejectWfaTarget(null);
-    setRejectWfaReason('');
   };
 
   /* ================= HANDLERS: PENGAJUAN ================= */
@@ -1554,7 +1624,11 @@ export default function PimpinanApp({ user, onLogout }) {
       notifyToast('Catatan evaluasi wajib diisi.');
       return;
     }
-    const targetMember = scopedTeam.find(m => String(m.id) === String(evalForm.user_id)) || scopedTeam[0] || teamList[0];
+    const targetMember = evalDivisionMembers.find(m => String(m.id) === String(activeEvalMemberId)) || evalDivisionMembers[0] || null;
+    if (!targetMember) {
+      notifyToast('Pilih divisi yang memiliki anggota tim terlebih dahulu.');
+      return;
+    }
     const payload = {
       user_id: Number(targetMember?.id || evalForm.user_id),
       periode: evalForm.periode.trim() || settings.periode_evaluasi,
@@ -1590,7 +1664,8 @@ export default function PimpinanApp({ user, onLogout }) {
         setEvaluations(nextEvals);
         writeStorageJson(EVAL_STORAGE_KEY, nextEvals);
         setEditingEvalId(null);
-        setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+        setEvalDivision('');
+        setEvalForm(prev => ({ ...prev, user_id: '', catatan: '', peningkatan: '' }));
         notifyToast('Catatan evaluasi berhasil diperbarui.');
         return;
       }
@@ -1620,12 +1695,15 @@ export default function PimpinanApp({ user, onLogout }) {
       target_link: 'Evaluasi',
     });
 
-    setEvalForm(prev => ({ ...prev, catatan: '', peningkatan: '' }));
+    setEvalDivision('');
+    setEvalForm(prev => ({ ...prev, user_id: '', catatan: '', peningkatan: '' }));
     notifyToast(`Catatan evaluasi untuk ${savedEval.name} berhasil dikirim.`);
   };
 
   const handleEditEvaluation = (ev) => {
     setEditingEvalId(ev.id);
+    const evaluationMember = scopedTeam.find(m => String(m.id) === String(ev.user_id));
+    setEvalDivision(ev.divisi || evaluationMember?.divisi || evalDivisionOptions[0] || '');
     setEvalForm({
       user_id: String(ev.user_id || activeEvalMemberId),
       periode: ev.periode || settings.periode_evaluasi,
@@ -1720,9 +1798,26 @@ export default function PimpinanApp({ user, onLogout }) {
     });
   }, [presensiFilter, presensiSearch, scopedPresensi]);
 
+  function getClockOutRequestStatus(item) {
+  const status =
+    item.request_status ||
+    (item.request_type === 'WFO_LEBIH_AWAL'
+      ? item.early_leave_status
+      : item.wfa_status) ||
+    'Menunggu Persetujuan';
+
+  if (status === 'WFA Disetujui') return 'Disetujui';
+  if (status === 'WFA Ditolak') return 'Ditolak';
+
+  return status;
+  }
+
   const filteredWfaRequests = useMemo(() => {
     if (wfaFilter === 'Semua') return scopedWfaRequests;
-    return scopedWfaRequests.filter(w => w.wfa_status === wfaFilter);
+
+    return scopedWfaRequests.filter(
+      item => getClockOutRequestStatus(item) === wfaFilter
+    );
   }, [scopedWfaRequests, wfaFilter]);
 
   const filteredPergerakan = useMemo(() => {
@@ -1753,12 +1848,31 @@ export default function PimpinanApp({ user, onLogout }) {
     belum: filteredLaporan.filter(l => l.status === 'Belum Selesai').length,
   }), [filteredLaporan]);
 
+  
+  const evalDivisionOptions = useMemo(
+    () => [...new Set(scopedTeam.map(m => m.divisi).filter(Boolean))].sort(),
+    [scopedTeam]
+  );
+
+  // Jangan pilih divisi otomatis; pengguna memilih divisi terlebih dahulu.
+  const activeEvalDivision = evalDivisionOptions.includes(evalDivision)
+    ? evalDivision
+    : '';
+
+  const evalDivisionMembers = useMemo(
+    () => scopedTeam.filter(
+      m => String(m.divisi || '') === String(activeEvalDivision)
+    ),
+    [scopedTeam, activeEvalDivision]
+  );
+
   const activeEvalMemberId = useMemo(() => {
-    if (scopedTeam.some(m => String(m.id) === String(evalForm.user_id))) {
-      return evalForm.user_id;
+    if (evalDivisionMembers.some(m => String(m.id) === String(evalForm.user_id))) {
+      return String(evalForm.user_id);
     }
-    return String(scopedTeam[0]?.id || evalForm.user_id);
-  }, [evalForm.user_id, scopedTeam]);
+    return '';
+  }, [evalForm.user_id, evalDivisionMembers]);
+
 
   return (
     <div className="app-layout">
@@ -1814,9 +1928,9 @@ export default function PimpinanApp({ user, onLogout }) {
               {item.id === 'Pengajuan' && derivedStats.pengajuan_menunggu > 0 && (
                 <span className="pim-menu-badge">{derivedStats.pengajuan_menunggu}</span>
               )}
-              {item.id === 'Persetujuan WFA' && derivedStats.wfa_menunggu > 0 && (
-                <span className="pim-menu-badge">{derivedStats.wfa_menunggu}</span>
-              )}
+              {item.id === 'Persetujuan Absen Pulang' && derivedStats.wfa_menunggu > 0 && (
+              <span className="pim-menu-badge">{derivedStats.wfa_menunggu}</span>
+            )}
             </button>
           ))}
         </nav>
@@ -2248,26 +2362,34 @@ export default function PimpinanApp({ user, onLogout }) {
             </div>
           )}
 
-          {/* ================= 4. PERSETUJUAN PULANG WFA ================= */}
-          {activeMenu === 'Persetujuan WFA' && (
+         
+          {/* ================= 4. PERSETUJUAN ABSEN PULANG ================= */}
+          {activeMenu === 'Persetujuan Absen Pulang' && (
             <div className="pim-stack">
               <div className="card">
                 <div className="card-head">
                   <div>
-                    <h3>Persetujuan Absen Pulang WFA</h3>
-                    <div className="card-subtitle">Karyawan yang absen masuk WFO dan mengajukan absen pulang WFA</div>
+                    <h3>Persetujuan Absen Pulang</h3>
+                    <div className="card-subtitle">
+                      Persetujuan pengajuan pulang WFA dan pulang WFO lebih awal.
+                    </div>
                   </div>
                   <span className="pim-pill pim-pill-peach">
-                    {derivedStats.wfa_menunggu} menunggu persetujuan
+                    {scopedWfaRequests.filter(
+                      item => getClockOutRequestStatus(item) === 'Menunggu Persetujuan'
+                    ).length} menunggu persetujuan
                   </span>
                 </div>
 
                 <div className="pim-toolbar">
                   <div className="pim-chips">
-                    {['Semua', 'Menunggu Persetujuan', 'WFA Disetujui', 'WFA Ditolak'].map(tab => {
+                    {['Semua', 'Menunggu Persetujuan', 'Disetujui', 'Ditolak'].map(tab => {
                       const count = tab === 'Semua'
                         ? scopedWfaRequests.length
-                        : scopedWfaRequests.filter(w => w.wfa_status === tab).length;
+                        : scopedWfaRequests.filter(
+                            item => getClockOutRequestStatus(item) === tab
+                          ).length;
+
                       return (
                         <button
                           key={tab}
@@ -2284,70 +2406,97 @@ export default function PimpinanApp({ user, onLogout }) {
 
                 <div className="pim-list-col">
                   {filteredWfaRequests.length === 0 ? (
-                    <div className="pim-empty-sm">Belum ada pengajuan absen pulang WFA untuk filter ini.</div>
+                    <div className="pim-empty-sm">
+                      Belum ada pengajuan absen pulang untuk filter ini.
+                    </div>
                   ) : (
-                    filteredWfaRequests.map(req => (
-                      <div key={req.id} className="pim-row-card">
-                        <div style={{ flex: 1 }}>
-                          <div className="pim-row-head">
-                            <strong>{req.name}</strong>
-                            <span className="pim-pill pim-pill-lavender">{req.divisi}</span>
-                            <span className={statusPillClass(req.wfa_status)}>{req.wfa_status}</span>
-                          </div>
-                          <div className="pim-subline">
-                            Tanggal: <strong>{req.tanggal}</strong> · Masuk WFO: <strong>{req.masuk} WIB</strong> · Request Pulang WFA: <strong>{req.wfa_jam_request} WIB</strong>
-                          </div>
-                          <p className="pim-desc">
-                            <strong>Alasan WFA:</strong> {req.wfa_alasan}
-                          </p>
-                          {req.wfa_status === 'WFA Disetujui' && req.status_pulang && (
-                            <div className="pim-subline" style={{ marginTop: 6 }}>
-                              Jam pulang tercatat: <strong>{req.keluar} WIB</strong> ({req.status_pulang})
-                            </div>
-                          )}
-                          {req.wfa_status === 'WFA Ditolak' && req.wfa_catatan_penolakan && (
-                            <div className="pim-reason-box">
-                              Catatan Penolakan: {req.wfa_catatan_penolakan} (Karyawan wajib absen pulang WFO)
-                            </div>
-                          )}
-                        </div>
+                    filteredWfaRequests.map(req => {
+                      const isEarlyWfo = req.request_type === 'WFO_LEBIH_AWAL';
+                      const status = getClockOutRequestStatus(req);
+                      const jamRequest = isEarlyWfo
+                        ? req.early_leave_request_time
+                        : req.wfa_jam_request;
+                      const alasan = isEarlyWfo
+                        ? req.early_leave_reason
+                        : req.wfa_alasan;
+                      const catatan = isEarlyWfo
+                        ? req.early_leave_rejection_note
+                        : req.wfa_catatan_penolakan;
 
-                        <div className="pim-actions-row">
-                          <button
-                            type="button"
-                            className="pim-btn-sm"
-                            onClick={() => setDetailModal({ type: 'wfa', data: req })}
-                          >
-                            Lihat Detail
-                          </button>
-                          {req.wfa_status === 'Menunggu Persetujuan' && (
-                            <>
-                              <button
-                                type="button"
-                                className="pim-btn-approve"
-                                onClick={() => handleApproveWfa(req)}
-                              >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                                <span>Setujui</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="pim-btn-reject"
-                                onClick={() => openRejectWfaModal(req)}
-                              >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                                  <line x1="18" y1="6" x2="6" y2="18" />
-                                  <line x1="6" y1="6" x2="18" y2="18" />
-                                </svg>
-                                <span>Tolak</span>
-                              </button>
-                            </>
-                          )}
+                      return (
+                        <div key={req.id} className="pim-row-card">
+                          <div style={{ flex: 1 }}>
+                            <div className="pim-row-head">
+                              <strong>{req.name}</strong>
+                              <span className="pim-pill pim-pill-lavender">
+                                {req.divisi}
+                              </span>
+                              <span className="pim-pill pim-pill-sky">
+                                {isEarlyWfo ? 'WFO Lebih Awal' : 'Pulang WFA'}
+                              </span>
+                              <span className={statusPillClass(status)}>
+                                {status}
+                              </span>
+                            </div>
+
+                            <div className="pim-subline">
+                              Tanggal: <strong>{req.tanggal}</strong>
+                              {' · '}
+                              Masuk: <strong>{req.masuk || '—'} WIB</strong>
+                              {' · '}
+                              Request pulang: <strong>{jamRequest || '—'} WIB</strong>
+                            </div>
+
+                            <p className="pim-desc">
+                              <strong>Alasan:</strong> {alasan || '—'}
+                            </p>
+
+                            {status === 'Disetujui' && req.keluar && (
+                              <div className="pim-subline" style={{ marginTop: 6 }}>
+                                Jam pulang tercatat: <strong>{req.keluar} WIB</strong>
+                                {req.status_pulang ? ` (${req.status_pulang})` : ''}
+                              </div>
+                            )}
+
+                            {status === 'Ditolak' && catatan && (
+                              <div className="pim-reason-box">
+                                Catatan Penolakan: {catatan}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="pim-actions-row">
+                            <button
+                              type="button"
+                              className="pim-btn-sm"
+                              onClick={() => setDetailModal({ type: 'wfa', data: req })}
+                            >
+                              Lihat Detail
+                            </button>
+
+                            {status === 'Menunggu Persetujuan' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="pim-btn-approve"
+                                  onClick={() => handleApproveWfa(req)}
+                                >
+                                  Setujui
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="pim-btn-reject"
+                                  onClick={() => openRejectWfaModal(req)}
+                                >
+                                  Tolak
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -2753,16 +2902,40 @@ export default function PimpinanApp({ user, onLogout }) {
                   <form onSubmit={handleSubmitEvaluation} className="pim-form">
                     <div className="pim-form-grid">
                       <div className="profile-form-group">
+                        <label>Divisi</label>
+                        <select
+                          className="profile-input"
+                          value={activeEvalDivision}
+                          onChange={e => {
+                            setEvalDivision(e.target.value);
+                            // Setelah divisi dipilih, nama anggota tetap harus dipilih manual.
+                            setEvalForm(prev => ({ ...prev, user_id: '' }));
+                          }}
+                        >
+                          <option value="">{evalDivisionOptions.length ? 'Pilih divisi terlebih dahulu' : 'Belum ada divisi'}</option>
+                          {evalDivisionOptions.map(division => (
+                            <option key={division} value={division}>{division}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="profile-form-group">
                         <label>Anggota Tim</label>
                         <select
                           className="profile-input"
                           value={activeEvalMemberId}
+                          disabled={!activeEvalDivision || evalDivisionMembers.length === 0}
                           onChange={e => setEvalForm(prev => ({ ...prev, user_id: e.target.value }))}
                         >
-                          {scopedTeam.map(m => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ({m.divisi || 'Tim'})
-                            </option>
+                          <option value="">
+                            {!activeEvalDivision
+                              ? 'Pilih divisi terlebih dahulu'
+                              : evalDivisionMembers.length === 0
+                                ? 'Belum ada anggota di divisi ini'
+                                : 'Pilih nama anggota'}
+                          </option>
+                          {evalDivisionMembers.map(m => (
+                            <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
                         </select>
                       </div>
@@ -3615,67 +3788,113 @@ export default function PimpinanApp({ user, onLogout }) {
               </>
             )}
 
+            
             {detailModal.type === 'wfa' && (
               <>
-                <h3 className="modal-title">Detail Pengajuan Pulang WFA</h3>
-                <p className="modal-subtitle">{detailModal.data.name} · {detailModal.data.divisi}</p>
-                <div className="pim-detail-grid">
-                  <div className="pim-detail-item">
-                    <span className="pim-detail-label">Tanggal</span>
-                    <span className="pim-detail-value">{detailModal.data.tanggal}</span>
-                  </div>
-                  <div className="pim-detail-item">
-                    <span className="pim-detail-label">Status WFA</span>
-                    <span className={statusPillClass(detailModal.data.wfa_status)}>{detailModal.data.wfa_status}</span>
-                  </div>
-                  <div className="pim-detail-item">
-                    <span className="pim-detail-label">Jam Masuk WFO</span>
-                    <span className="pim-detail-value">{detailModal.data.masuk} WIB</span>
-                  </div>
-                  <div className="pim-detail-item">
-                    <span className="pim-detail-label">Jam Request Pulang WFA</span>
-                    <span className="pim-detail-value">{detailModal.data.wfa_jam_request} WIB</span>
-                  </div>
-                </div>
-                <div className="pim-detail-note">
-                  <strong>Alasan Pulang WFA:</strong> {detailModal.data.wfa_alasan}
-                </div>
-                {detailModal.data.wfa_catatan_penolakan && (
-                  <div className="pim-reason-box">
-                    Catatan Penolakan: {detailModal.data.wfa_catatan_penolakan}
-                  </div>
-                )}
-                <div className="modal-actions">
-                  {detailModal.data.wfa_status === 'Menunggu Persetujuan' && (
+                {(() => {
+                  const data = detailModal.data;
+                  const isEarlyWfo = data.request_type === 'WFO_LEBIH_AWAL';
+                  const status = getClockOutRequestStatus(data);
+                  const jamRequest = isEarlyWfo
+                    ? data.early_leave_request_time
+                    : data.wfa_jam_request;
+                  const alasan = isEarlyWfo
+                    ? data.early_leave_reason
+                    : data.wfa_alasan;
+                  const catatan = isEarlyWfo
+                    ? data.early_leave_rejection_note
+                    : data.wfa_catatan_penolakan;
+
+                  return (
                     <>
-                      <button
-                        type="button"
-                        className="pim-btn-reject"
-                        onClick={() => {
-                          const target = detailModal.data;
-                          setDetailModal(null);
-                          openRejectWfaModal(target);
-                        }}
-                      >
-                        Tolak
-                      </button>
-                      <button
-                        type="button"
-                        className="pim-btn-approve"
-                        onClick={() => {
-                          const target = detailModal.data;
-                          setDetailModal(null);
-                          handleApproveWfa(target);
-                        }}
-                      >
-                        Setujui
-                      </button>
+                      <h3 className="modal-title">Detail Pengajuan Absen Pulang</h3>
+                      <p className="modal-subtitle">
+                        {data.name} · {data.divisi}
+                      </p>
+
+                      <div className="pim-detail-grid">
+                        <div className="pim-detail-item">
+                          <span className="pim-detail-label">Jenis Pengajuan</span>
+                          <span className="pim-detail-value">
+                            {isEarlyWfo ? 'WFO Lebih Awal' : 'Pulang WFA'}
+                          </span>
+                        </div>
+
+                        <div className="pim-detail-item">
+                          <span className="pim-detail-label">Tanggal</span>
+                          <span className="pim-detail-value">{data.tanggal}</span>
+                        </div>
+
+                        <div className="pim-detail-item">
+                          <span className="pim-detail-label">Status Pengajuan</span>
+                          <span className={statusPillClass(status)}>{status}</span>
+                        </div>
+
+                        <div className="pim-detail-item">
+                          <span className="pim-detail-label">Jam Masuk</span>
+                          <span className="pim-detail-value">
+                            {data.masuk || '—'} WIB
+                          </span>
+                        </div>
+
+                        <div className="pim-detail-item">
+                          <span className="pim-detail-label">Jam Request Pulang</span>
+                          <span className="pim-detail-value">
+                            {jamRequest || '—'} WIB
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pim-detail-note">
+                        <strong>Alasan Pengajuan:</strong> {alasan || '—'}
+                      </div>
+
+                      {catatan && (
+                        <div className="pim-reason-box">
+                          Catatan Penolakan: {catatan}
+                        </div>
+                      )}
+
+                      <div className="modal-actions">
+                        {status === 'Menunggu Persetujuan' && (
+                          <>
+                            <button
+                              type="button"
+                              className="pim-btn-reject"
+                              onClick={() => {
+                                const target = data;
+                                setDetailModal(null);
+                                openRejectWfaModal(target);
+                              }}
+                            >
+                              Tolak
+                            </button>
+
+                            <button
+                              type="button"
+                              className="pim-btn-approve"
+                              onClick={() => {
+                                const target = data;
+                                setDetailModal(null);
+                                handleApproveWfa(target);
+                              }}
+                            >
+                              Setujui
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => setDetailModal(null)}
+                        >
+                          Tutup
+                        </button>
+                      </div>
                     </>
-                  )}
-                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModal(null)}>
-                    Tutup
-                  </button>
-                </div>
+                  );
+                })()}
               </>
             )}
 
@@ -3974,8 +4193,8 @@ export default function PimpinanApp({ user, onLogout }) {
           </div>
         </div>
       )}
-
-      {/* MODAL TOLAK PENGAJUAN PULANG WFA */}
+      
+      {/* MODAL TOLAK PENGAJUAN ABSEN PULANG */}
       {rejectWfaTarget && (
         <div
           className="modal-overlay"
@@ -3988,38 +4207,65 @@ export default function PimpinanApp({ user, onLogout }) {
               type="button"
               className="modal-close"
               onClick={() => setRejectWfaTarget(null)}
-              aria-label="Tutup modal tolak WFA"
+              aria-label="Tutup modal penolakan"
             >
               ✕
             </button>
-            <h3 className="modal-title">Tolak Absen Pulang WFA</h3>
-            <p className="modal-subtitle">
-              Karyawan: <strong>{rejectWfaTarget.name}</strong> ({rejectWfaTarget.tanggal} · Request {rejectWfaTarget.wfa_jam_request} WIB)
-            </p>
-            <form onSubmit={handleSubmitWfaReject}>
-              <div className="profile-form-group">
-                <label>Catatan Penolakan (Wajib Diisi) *</label>
-                <textarea
-                  rows={3}
-                  className="profile-input"
-                  placeholder="Jelaskan catatan penolakan (karyawan akan diwajibkan absen pulang WFO)..."
-                  value={rejectWfaReason}
-                  onChange={e => {
-                    setRejectWfaReason(e.target.value);
-                    if (rejectWfaError) setRejectWfaError('');
-                  }}
-                />
-                {rejectWfaError && <div className="pim-error-text">{rejectWfaError}</div>}
-              </div>
-              <div className="modal-actions">
-                <button type="button" className="btn btn-outline" onClick={() => setRejectWfaTarget(null)}>
-                  Batal
-                </button>
-                <button type="submit" className="pim-btn-reject">
-                  Tolak Pulang WFA
-                </button>
-              </div>
-            </form>
+
+            {(() => {
+              const isEarlyWfo = rejectWfaTarget.request_type === 'WFO_LEBIH_AWAL';
+              const jamRequest = isEarlyWfo
+                ? rejectWfaTarget.early_leave_request_time
+                : rejectWfaTarget.wfa_jam_request;
+
+              return (
+                <>
+                  <h3 className="modal-title">Tolak Pengajuan Absen Pulang</h3>
+
+                  <p className="modal-subtitle">
+                    Karyawan: <strong>{rejectWfaTarget.name}</strong>
+                    <br />
+                    Jenis: <strong>{isEarlyWfo ? 'WFO Lebih Awal' : 'Pulang WFA'}</strong>
+                    <br />
+                    Tanggal: {rejectWfaTarget.tanggal}
+                    <br />
+                    Jam pengajuan: {jamRequest || '—'} WIB
+                  </p>
+
+                  <form onSubmit={handleSubmitWfaReject}>
+                    <div className="profile-form-group">
+                      <label>Catatan Penolakan (Wajib Diisi) *</label>
+                      <textarea
+                        rows={3}
+                        className="profile-input"
+                        placeholder="Jelaskan alasan penolakan kepada karyawan..."
+                        value={rejectWfaReason}
+                        onChange={e => {
+                          setRejectWfaReason(e.target.value);
+                          if (rejectWfaError) setRejectWfaError('');
+                        }}
+                      />
+                      {rejectWfaError && (
+                        <div className="pim-error-text">{rejectWfaError}</div>
+                      )}
+                    </div>
+
+                    <div className="modal-actions">
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => setRejectWfaTarget(null)}
+                      >
+                        Batal
+                      </button>
+                      <button type="submit" className="pim-btn-reject">
+                        Tolak Pengajuan
+                      </button>
+                    </div>
+                  </form>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

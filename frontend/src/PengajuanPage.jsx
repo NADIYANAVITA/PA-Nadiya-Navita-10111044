@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmModal from './ConfirmModal';
 import DocumentPreviewModal from './DocumentPreviewModal';
@@ -33,9 +34,9 @@ function normalizePengajuanItem(r) {
 }
 
 const JENIS_OPTIONS = [
-  { id: 'Cuti',  label: 'Cuti',  tone: 'lavender', hint: 'Cuti tahunan, melahirkan, atau keperluan khusus' },
-  { id: 'Izin',  label: 'Izin',  tone: 'sky',      hint: 'Izin keperluan pribadi atau keluarga mendesak' },
-  { id: 'Sakit', label: 'Sakit', tone: 'pink',     hint: 'Istirahat karena kondisi kesehatan kurang baik' },
+  { id: 'Cuti', label: 'Cuti', tone: 'lavender', hint: 'Cuti tahunan, melahirkan, atau keperluan khusus' },
+  { id: 'Izin', label: 'Izin', tone: 'sky', hint: 'Izin keperluan pribadi atau keluarga mendesak' },
+  { id: 'Sakit', label: 'Sakit', tone: 'pink', hint: 'Istirahat karena kondisi kesehatan kurang baik' },
 ];
 
 const INITIAL_PENGAJUAN = [
@@ -84,19 +85,6 @@ const INITIAL_PENGAJUAN = [
     createdAt: '2026-10-15',
   },
 ];
-
-function loadPengajuan() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return INITIAL_PENGAJUAN;
-}
 
 function calcDays(start, end) {
   if (!start || !end) return 0;
@@ -154,10 +142,12 @@ export default function PengajuanPage() {
   useEffect(() => {
     let active = true;
     const currentUser = getCurrentUser();
+
     if (!currentUser) {
       setLoading(false);
       return;
     }
+
     fetchMyPengajuanApi(currentUser)
       .then((res) => {
         if (!active) return;
@@ -166,11 +156,15 @@ export default function PengajuanPage() {
       })
       .catch((err) => {
         if (!active) return;
-        setFeedback({ type: 'error', text: err.message || 'Gagal memuat riwayat pengajuan.' });
+        setFeedback({
+          type: 'error',
+          text: err.message || 'Gagal memuat riwayat pengajuan.',
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
       });
+
     return () => {
       active = false;
     };
@@ -180,9 +174,11 @@ export default function PengajuanPage() {
     const menunggu = list.filter(x => x.status === 'Menunggu').length;
     const disetujui = list.filter(x => x.status === 'Disetujui').length;
     const ditolak = list.filter(x => x.status === 'Ditolak').length;
+
     const cutiDipakai = list
       .filter(x => x.jenis === 'Cuti' && x.status === 'Disetujui')
       .reduce((sum, x) => sum + calcDays(x.tanggalMulai, x.tanggalSelesai), 0);
+
     const sisaCuti = Math.max(0, 12 - cutiDipakai);
     return { menunggu, disetujui, ditolak, sisaCuti };
   }, [list]);
@@ -200,15 +196,20 @@ export default function PengajuanPage() {
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
     if (file.size > 5 * 1024 * 1024) {
       setFeedback({ type: 'error', text: 'Ukuran dokumen maksimal 5 MB.' });
       return;
     }
+
     const sizeKB = Math.max(1, Math.round(file.size / 1024));
-    const sizeLabel = sizeKB >= 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`;
+    const sizeLabel = sizeKB >= 1024
+      ? `${(sizeKB / 1024).toFixed(1)} MB`
+      : `${sizeKB} KB`;
 
     let mimeType = file.type;
     const lowerName = file.name.toLowerCase();
+
     if (!mimeType) {
       if (lowerName.endsWith('.pdf')) mimeType = 'application/pdf';
       else if (lowerName.endsWith('.docx')) mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -216,6 +217,7 @@ export default function PengajuanPage() {
     }
 
     const reader = new FileReader();
+
     reader.onload = () => {
       setForm(prev => ({
         ...prev,
@@ -227,6 +229,7 @@ export default function PengajuanPage() {
         },
       }));
     };
+
     reader.readAsDataURL(file);
   };
 
@@ -238,12 +241,15 @@ export default function PengajuanPage() {
       alasan: '',
       dokumen: null,
     });
+
     setEditingId(null);
+
     if (fileRef.current) fileRef.current.value = '';
   };
 
   const handleEditItem = (item) => {
     setEditingId(item.id);
+
     setForm({
       jenis: item.jenis,
       tanggalMulai: item.tanggalMulai,
@@ -251,26 +257,56 @@ export default function PengajuanPage() {
       alasan: item.alasan,
       dokumen: item.dokumen || null,
     });
+
     setShowForm(true);
     setFeedback({ type: '', text: '' });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     if (!form.tanggalMulai || !form.tanggalSelesai) {
-      setFeedback({ type: 'error', text: 'Tanggal mulai dan tanggal selesai wajib diisi.' });
+      setFeedback({
+        type: 'error',
+        text: 'Tanggal mulai dan tanggal selesai wajib diisi.',
+      });
       return;
     }
+
+    if (form.tanggalMulai < todayISO) {
+      setFeedback({
+        type: 'error',
+        text: 'Tanggal mulai tidak boleh menggunakan tanggal yang sudah lewat.',
+      });
+      return;
+    }
+
+    if (form.tanggalSelesai < todayISO) {
+      setFeedback({
+        type: 'error',
+        text: 'Tanggal selesai tidak boleh menggunakan tanggal yang sudah lewat.',
+      });
+      return;
+    }
+
     if (form.tanggalSelesai < form.tanggalMulai) {
-      setFeedback({ type: 'error', text: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+      setFeedback({
+        type: 'error',
+        text: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.',
+      });
       return;
     }
+
     if (!form.alasan.trim()) {
-      setFeedback({ type: 'error', text: 'Alasan pengajuan wajib diisi.' });
+      setFeedback({
+        type: 'error',
+        text: 'Alasan pengajuan wajib diisi.',
+      });
       return;
     }
 
     const currentUser = getCurrentUser();
+
     const payload = {
       jenis: form.jenis,
       tanggal_mulai: form.tanggalMulai,
@@ -284,7 +320,11 @@ export default function PengajuanPage() {
       if (editingId) {
         const res = await updatePengajuanApi(editingId, currentUser, payload);
         const updated = normalizePengajuanItem(res.request);
-        setList(prev => prev.map(item => (item.id === editingId ? updated : item)));
+
+        setList(prev =>
+          prev.map(item => (item.id === editingId ? updated : item))
+        );
+
         setFeedback({
           type: 'success',
           text: `Pengajuan ${updated.jenis} berhasil diperbarui.`,
@@ -292,27 +332,41 @@ export default function PengajuanPage() {
       } else {
         const res = await createPengajuanApi(currentUser, payload);
         const created = normalizePengajuanItem(res.request);
+
         setList(prev => [created, ...prev]);
+
         setFeedback({
           type: 'success',
           text: `Pengajuan ${created.jenis} berhasil dikirim dan menunggu pemeriksaan Pimpinan.`,
         });
       }
+
       resetForm();
       setShowForm(false);
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message || 'Gagal menyimpan pengajuan.' });
+      setFeedback({
+        type: 'error',
+        text: err.message || 'Gagal menyimpan pengajuan.',
+      });
     }
   };
 
   const handleCancelSubmission = async (id) => {
     const currentUser = getCurrentUser();
+
     try {
       await deletePengajuanApi(id, currentUser);
       setList(prev => prev.filter(item => item.id !== id));
-      setFeedback({ type: 'success', text: 'Pengajuan yang masih menunggu berhasil dibatalkan dan dihapus.' });
+
+      setFeedback({
+        type: 'success',
+        text: 'Pengajuan yang masih menunggu berhasil dibatalkan dan dihapus.',
+      });
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message || 'Gagal membatalkan pengajuan.' });
+      setFeedback({
+        type: 'error',
+        text: err.message || 'Gagal membatalkan pengajuan.',
+      });
     }
   };
 
@@ -375,7 +429,9 @@ export default function PengajuanPage() {
           <div className="card-header" style={{ padding: 0, marginBottom: 18 }}>
             <div>
               <h3 className="card-title">Formulir Pengajuan Baru</h3>
-              <p className="card-subtitle">Pilih jenis pengajuan, tanggal, alasan, dan lampirkan dokumen jika diperlukan</p>
+              <p className="card-subtitle">
+                Pilih jenis pengajuan, tanggal, alasan, dan lampirkan dokumen jika diperlukan
+              </p>
             </div>
           </div>
 
@@ -386,6 +442,7 @@ export default function PengajuanPage() {
               <div className="pgj-jenis-grid">
                 {JENIS_OPTIONS.map(opt => {
                   const active = form.jenis === opt.id;
+
                   return (
                     <button
                       key={opt.id}
@@ -410,13 +467,16 @@ export default function PengajuanPage() {
                   className="profile-input"
                   type="date"
                   required
+                  min={todayISO}
                   value={form.tanggalMulai}
                   onChange={e =>
                     setForm(prev => ({
                       ...prev,
                       tanggalMulai: e.target.value,
                       tanggalSelesai:
-                        prev.tanggalSelesai < e.target.value ? e.target.value : prev.tanggalSelesai,
+                        prev.tanggalSelesai < e.target.value
+                          ? e.target.value
+                          : prev.tanggalSelesai,
                     }))
                   }
                 />
@@ -429,9 +489,14 @@ export default function PengajuanPage() {
                   className="profile-input"
                   type="date"
                   required
-                  min={form.tanggalMulai}
+                  min={form.tanggalMulai || todayISO}
                   value={form.tanggalSelesai}
-                  onChange={e => setForm(prev => ({ ...prev, tanggalSelesai: e.target.value }))}
+                  onChange={e =>
+                    setForm(prev => ({
+                      ...prev,
+                      tanggalSelesai: e.target.value,
+                    }))
+                  }
                 />
               </div>
 
@@ -451,15 +516,18 @@ export default function PengajuanPage() {
                 required
                 placeholder={`Jelaskan alasan pengajuan ${form.jenis.toLowerCase()} Anda secara singkat dan jelas...`}
                 value={form.alasan}
-                onChange={e => setForm(prev => ({ ...prev, alasan: e.target.value }))}
+                onChange={e =>
+                  setForm(prev => ({ ...prev, alasan: e.target.value }))
+                }
               />
             </div>
 
-            {/* Dokumen Pendukung (Opsional) */}
+            {/* Dokumen Pendukung */}
             <div className="profile-form-group" style={{ marginBottom: 0 }}>
               <label>
                 Dokumen Pendukung <span className="pgj-optional-tag">(Opsional)</span>
               </label>
+
               <input
                 ref={fileRef}
                 type="file"
@@ -482,6 +550,7 @@ export default function PengajuanPage() {
                       <span>{form.dokumen.size}</span>
                     </div>
                   </div>
+
                   <div className="pgj-file-actions">
                     <button
                       type="button"
@@ -513,7 +582,9 @@ export default function PengajuanPage() {
                     <polyline points="17 8 12 3 7 8" />
                     <line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
-                  <span>Unggah surat dokter / lampiran pendukung (PDF, Word .doc/.docx, JPG, PNG — Opsional)</span>
+                  <span>
+                    Unggah surat dokter / lampiran pendukung (PDF, Word .doc/.docx, JPG, PNG — Opsional)
+                  </span>
                 </button>
               )}
             </div>
@@ -529,6 +600,7 @@ export default function PengajuanPage() {
               >
                 Batal
               </button>
+
               <button type="submit" className="btn btn-primary">
                 Kirim Pengajuan
               </button>
@@ -542,7 +614,9 @@ export default function PengajuanPage() {
         <div className="card-header">
           <div>
             <h3 className="card-title">Riwayat Pengajuan Saya</h3>
-            <p className="card-subtitle">Pantau status persetujuan dan catatan Pimpinan atas setiap pengajuan Anda</p>
+            <p className="card-subtitle">
+              Pantau status persetujuan dan catatan Pimpinan atas setiap pengajuan Anda
+            </p>
           </div>
           <span className="badge-pill badge-muted">{filtered.length} Pengajuan</span>
         </div>
@@ -590,6 +664,7 @@ export default function PengajuanPage() {
               {filtered.map(item => {
                 const days = calcDays(item.tanggalMulai, item.tanggalSelesai);
                 const sameDay = item.tanggalMulai === item.tanggalSelesai;
+
                 const dateLabel = sameDay
                   ? formatDateShort(item.tanggalMulai)
                   : `${formatDateShort(item.tanggalMulai)} – ${formatDateShort(item.tanggalSelesai)}`;
@@ -605,10 +680,12 @@ export default function PengajuanPage() {
                           {dateLabel} · <strong>{days} hari</strong>
                         </span>
                       </div>
+
                       <div className="pgj-item-right">
                         <span className={`badge-pill ${getStatusBadge(item.status)}`}>
                           {item.status}
                         </span>
+
                         <button
                           type="button"
                           className="btn btn-outline btn-sm"
@@ -616,6 +693,7 @@ export default function PengajuanPage() {
                         >
                           Lihat Detail
                         </button>
+
                         {['Menunggu', 'Menunggu PIC', 'Menunggu Pimpinan'].includes(item.status) && (
                           <>
                             <button
@@ -625,6 +703,7 @@ export default function PengajuanPage() {
                             >
                               Edit
                             </button>
+
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm"
@@ -641,6 +720,7 @@ export default function PengajuanPage() {
 
                     <div className="pgj-item-foot">
                       <span>Diajukan: {formatDateShort(item.createdAt)}</span>
+
                       {item.dokumen ? (
                         <button
                           type="button"
@@ -672,11 +752,23 @@ export default function PengajuanPage() {
 
       {/* Detail Pengajuan Modal */}
       {detailItem && (
-        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setDetailItem(null)}>
+        <div
+          className="modal-overlay"
+          onClick={e => e.target === e.currentTarget && setDetailItem(null)}
+        >
           <div className="modal-box">
-            <button type="button" className="modal-close" onClick={() => setDetailItem(null)}>✕</button>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setDetailItem(null)}
+            >
+              ✕
+            </button>
+
             <h3 className="modal-title">Detail Pengajuan</h3>
-            <p className="modal-subtitle">Diajukan pada {formatDateShort(detailItem.createdAt)}</p>
+            <p className="modal-subtitle">
+              Diajukan pada {formatDateShort(detailItem.createdAt)}
+            </p>
 
             <div className="today-info-list">
               {[
@@ -687,9 +779,17 @@ export default function PengajuanPage() {
                 ['Status', detailItem.status],
                 ['Alasan / Keterangan', detailItem.alasan],
               ].map(([lbl, val]) => (
-                <div className="today-info-row" key={lbl} style={{ padding: '10px 0', alignItems: 'flex-start', gap: 14 }}>
-                  <span className="today-info-label" style={{ flexShrink: 0 }}>{lbl}</span>
-                  <span className="today-info-val" style={{ textAlign: 'right' }}>{val}</span>
+                <div
+                  className="today-info-row"
+                  key={lbl}
+                  style={{ padding: '10px 0', alignItems: 'flex-start', gap: 14 }}
+                >
+                  <span className="today-info-label" style={{ flexShrink: 0 }}>
+                    {lbl}
+                  </span>
+                  <span className="today-info-val" style={{ textAlign: 'right' }}>
+                    {val}
+                  </span>
                 </div>
               ))}
             </div>
@@ -701,13 +801,23 @@ export default function PengajuanPage() {
             )}
 
             <div style={{ marginTop: 14 }}>
-              <p style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: 6 }}>Dokumen Pendukung:</p>
+              <p style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: 6 }}>
+                Dokumen Pendukung:
+              </p>
+
               {detailItem.dokumen ? (
                 detailItem.dokumen.type?.startsWith('image/') && detailItem.dokumen.dataUrl ? (
-                  <img src={detailItem.dokumen.dataUrl} alt={detailItem.dokumen.name} className="preview-img" />
+                  <img
+                    src={detailItem.dokumen.dataUrl}
+                    alt={detailItem.dokumen.name}
+                    className="preview-img"
+                  />
                 ) : (
                   <div className="pgj-doc-placeholder" style={{ padding: '18px 16px' }}>
-                    <p>File terlampir: <strong>{detailItem.dokumen.name}</strong> ({detailItem.dokumen.size})</p>
+                    <p>
+                      File terlampir: <strong>{detailItem.dokumen.name}</strong> ({detailItem.dokumen.size})
+                    </p>
+
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
@@ -723,12 +833,18 @@ export default function PengajuanPage() {
                   </div>
                 )
               ) : (
-                <p className="pgj-no-doc" style={{ fontSize: '0.85rem' }}>Tidak ada dokumen pendukung yang dilampirkan.</p>
+                <p className="pgj-no-doc" style={{ fontSize: '0.85rem' }}>
+                  Tidak ada dokumen pendukung yang dilampirkan.
+                </p>
               )}
             </div>
 
             <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setDetailItem(null)}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setDetailItem(null)}
+              >
                 Tutup
               </button>
             </div>
@@ -737,7 +853,10 @@ export default function PengajuanPage() {
       )}
 
       {/* Document Preview Modal */}
-      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+      <DocumentPreviewModal
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
 
       <ConfirmModal
         open={Boolean(confirmCancelItem)}

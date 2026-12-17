@@ -69,10 +69,12 @@ class PimpinanController extends Controller
         $hadirToday = $todayAttendances->whereIn('tipe', ['WFO', 'WFA'])->count();
         $terlambatToday = $todayAttendances->where('status', 'Terlambat')->count();
         $pendingLeaves = LeaveRequest::whereIn('user_id', $userIds)->where('status', 'Menunggu')->count();
-        $pendingWfa = Attendance::whereIn('user_id', $userIds)->where('wfa_status', 'Menunggu Persetujuan')->count();
-        $activeMovements = DailyMovement::whereIn('user_id', $userIds)
-            ->whereIn('status', ['Berlangsung', 'Di Luar Kantor'])
-            ->count();
+        $pendingWfa = Attendance::whereIn('user_id', $userIds)
+        ->where(function ($q) {
+            $q->where('wfa_status', 'Menunggu Persetujuan')
+            ->orWhere('early_leave_status', 'Menunggu Persetujuan');
+        })
+        ->count();
 
         $recentLate = Attendance::with('user')
             ->whereIn('user_id', $userIds)
@@ -335,6 +337,7 @@ class PimpinanController extends Controller
         return response()->json(['records' => $records]);
     }
 
+    
     public function wfaIndex(Request $request): JsonResponse
     {
         $userIds = $this->scopedTeamUserIds($request->string('viewer_role')->toString());
@@ -344,98 +347,266 @@ class PimpinanController extends Controller
             ->where(function ($q) {
                 $q->whereNotNull('wfa_status')
                     ->orWhere(function ($sub) {
-                        $sub->where('tipe', 'WFO')->where('pulang_tipe', 'WFA');
-                    });
+                        $sub->where('tipe', 'WFO')
+                            ->where('pulang_tipe', 'WFA');
+                    })
+                    ->orWhereNotNull('early_leave_status');
             })
-            ->orderByRaw("CASE WHEN wfa_status = 'Menunggu Persetujuan' THEN 0 ELSE 1 END")
+            ->orderByRaw("
+                CASE
+                    WHEN wfa_status = 'Menunggu Persetujuan'
+                        OR early_leave_status = 'Menunggu Persetujuan'
+                    THEN 0
+                    ELSE 1
+                END
+            ")
             ->orderByDesc('tanggal')
             ->orderByDesc('id')
             ->get()
-            ->map(fn ($r) => [
-                'id' => $r->id,
-                'user_id' => $r->user_id,
-                'name' => $r->user?->name ?? 'Karyawan',
-                'divisi' => $r->user?->divisi ?? '—',
-                'jabatan' => $r->user?->jabatan ?? '—',
-                'tanggal' => $r->tanggal,
-                'masuk' => $r->masuk ?? '—',
-                'keluar' => $r->keluar ?? '—',
-                'tipe' => $r->tipe,
-                'pulang_tipe' => $r->pulang_tipe ?? 'WFA',
-                'wfa_jam_request' => $r->wfa_jam_request ?? $r->keluar ?? '—',
-                'wfa_alasan' => $r->wfa_alasan ?? '—',
-                'wfa_status' => $r->wfa_status ?? 'Menunggu Persetujuan',
-                'wfa_catatan_penolakan' => $r->wfa_catatan_penolakan,
-                'wfa_approved_by' => $r->wfa_approved_by,
-                'status_pulang' => $r->status_pulang,
-                'foto_keluar' => $r->foto_keluar,
-            ]);
+            ->map(function ($r) {
+                $isEarlyLeave = !empty($r->early_leave_status);
+
+                return [
+                    'id' => $r->id,
+                    'user_id' => $r->user_id,
+                    'name' => $r->user?->name ?? 'Karyawan',
+                    'divisi' => $r->user?->divisi ?? '—',
+                    'jabatan' => $r->user?->jabatan ?? '—',
+                    'tanggal' => $r->tanggal,
+                    'masuk' => $r->masuk ?? '—',
+                    'keluar' => $r->keluar ?? '—',
+                    'tipe' => $r->tipe,
+
+                    // Jenis pengajuan
+                    'request_type' => $isEarlyLeave ? 'WFO_LEBIH_AWAL' : 'WFA',
+
+                    // Data WFA
+                    'pulang_tipe' => $r->pulang_tipe ?? 'WFA',
+                    'wfa_jam_request' => $r->wfa_jam_request ?? $r->keluar ?? '—',
+                    'wfa_alasan' => $r->wfa_alasan ?? '—',
+                    'wfa_status' => $r->wfa_status,
+                    'wfa_catatan_penolakan' => $r->wfa_catatan_penolakan,
+                    'wfa_approved_by' => $r->wfa_approved_by,
+
+                    // Data WFO pulang lebih awal
+                    'early_leave_reason' => $r->early_leave_reason,
+                    'early_leave_request_time' => $r->early_leave_request_time,
+                    'early_leave_status' => $r->early_leave_status,
+                    'early_leave_rejection_note' => $r->early_leave_rejection_note,
+                    'early_leave_approved_by' => $r->early_leave_approved_by,
+
+                    // Data umum agar frontend bisa membaca keduanya
+                    'request_status' => $isEarlyLeave
+                        ? $r->early_leave_status
+                        : ($r->wfa_status ?? 'Menunggu Persetujuan'),
+
+                    'request_reason' => $isEarlyLeave
+                        ? $r->early_leave_reason
+                        : $r->wfa_alasan,
+
+                    'request_time' => $isEarlyLeave
+                        ? $r->early_leave_request_time
+                        : ($r->wfa_jam_request ?? $r->keluar),
+
+                    'rejection_note' => $isEarlyLeave
+                        ? $r->early_leave_rejection_note
+                        : $r->wfa_catatan_penolakan,
+
+                    'status_pulang' => $r->status_pulang,
+                    'foto_keluar' => $r->foto_keluar,
+                ];
+            });
 
         return response()->json(['requests' => $items]);
     }
 
+    
     public function wfaDecision(Request $request, int $id): JsonResponse
     {
         $att = Attendance::with('user')->findOrFail($id);
 
         $data = $request->validate([
             'status' => ['required', 'in:WFA Disetujui,WFA Ditolak'],
+            'request_type' => ['nullable', 'in:WFA,WFO_LEBIH_AWAL'],
             'catatan_penolakan' => ['nullable', 'string', 'max:1000'],
             'approved_by' => ['nullable', 'string', 'max:120'],
         ]);
 
-        if ($data['status'] === 'WFA Ditolak' && trim((string) ($data['catatan_penolakan'] ?? '')) === '') {
+        $requestType = $data['request_type']
+            ?? (!empty($att->early_leave_status) ? 'WFO_LEBIH_AWAL' : 'WFA');
+
+        $isApproved = $data['status'] === 'WFA Disetujui';
+        $rejectionNote = trim((string) ($data['catatan_penolakan'] ?? ''));
+        $approvedBy = $data['approved_by'] ?? 'Pimpinan';
+
+        if (!$isApproved && $rejectionNote === '') {
             return response()->json([
-                'message' => 'Catatan penolakan wajib diisi saat menolak pengajuan pulang WFA.',
+                'message' => 'Catatan penolakan wajib diisi.',
             ], 422);
         }
 
-        $att->wfa_status = $data['status'];
-        $att->wfa_approved_by = $data['approved_by'] ?? 'Pimpinan';
+        // ==========================================
+        // WFO PULANG LEBIH AWAL
+        // ==========================================
+        if ($requestType === 'WFO_LEBIH_AWAL') {
+            if (!$att->early_leave_status) {
+                return response()->json([
+                    'message' => 'Pengajuan pulang WFO lebih awal tidak ditemukan.',
+                ], 422);
+            }
 
-        if ($data['status'] === 'WFA Disetujui') {
-            $att->wfa_catatan_penolakan = null;
-            $jamPulang = $att->wfa_jam_request ?: now()->format('H:i');
-            $att->keluar = $jamPulang;
-            $att->pulang_tipe = 'WFA';
-            $schedule = WorkScheduleService::resolveFor($att->user, $att->tanggal);
-            $att->status_pulang = WorkScheduleService::evaluateClockOut($jamPulang, $schedule);
-        } else {
-            $att->wfa_catatan_penolakan = trim((string) $data['catatan_penolakan']);
-            $att->keluar = null;
-            $att->status_pulang = null;
+            if ($att->early_leave_status !== 'Menunggu Persetujuan') {
+                return response()->json([
+                    'message' => 'Pengajuan pulang WFO lebih awal sudah diproses.',
+                ], 422);
+            }
+
+            $att->early_leave_status = $isApproved ? 'Disetujui' : 'Ditolak';
+            $att->early_leave_approved_by = $approvedBy;
+
+            if ($isApproved) {
+                $att->early_leave_rejection_note = null;
+
+                $jamPulang = $att->early_leave_request_time ?: now()->format('H:i');
+
+                $att->keluar = $jamPulang;
+                $att->pulang_tipe = 'WFO';
+
+                $schedule = WorkScheduleService::resolveFor(
+                    $att->user,
+                    $att->tanggal
+                );
+
+                $att->status_pulang = WorkScheduleService::evaluateClockOut(
+                    $jamPulang,
+                    $schedule
+                );
+            } else {
+                $att->early_leave_rejection_note = $rejectionNote;
+                $att->keluar = null;
+                $att->status_pulang = null;
+            }
+
+            $att->save();
+
+            $judul = $isApproved
+                ? 'Absen Pulang WFO Lebih Awal Disetujui'
+                : 'Absen Pulang WFO Lebih Awal Ditolak';
+
+            $pesan = $isApproved
+                ? "Pengajuan pulang lebih awal tanggal {$att->tanggal} pukul {$att->keluar} WIB telah disetujui."
+                : "Pengajuan pulang lebih awal tanggal {$att->tanggal} ditolak. Silakan lakukan absen pulang sesuai ketentuan.";
+
+            $detail = $isApproved
+                ? "Disetujui oleh {$approvedBy}. Alasan: {$att->early_leave_reason}"
+                : "Ditolak oleh {$approvedBy}. Catatan: {$att->early_leave_rejection_note}";
+
+            AppNotification::create([
+                'target_role' => 'Tim',
+                'user_id' => $att->user_id,
+                'tipe' => 'wfa',
+                'judul' => $judul,
+                'pesan' => $pesan,
+                'detail' => $detail,
+                'target_link' => 'Absensi',
+                'is_read' => false,
+            ]);
+
+            return response()->json([
+                'message' => "Pengajuan pulang WFO lebih awal berhasil diproses ({$att->early_leave_status}).",
+                'request_type' => 'WFO_LEBIH_AWAL',
+                'request_status' => $att->early_leave_status,
+                'early_leave_status' => $att->early_leave_status,
+                'early_leave_rejection_note' => $att->early_leave_rejection_note,
+                'keluar' => $att->keluar,
+                'status_pulang' => $att->status_pulang,
+            ]);
         }
-        $att->save();
 
-        $judul = $att->wfa_status === 'WFA Disetujui'
-            ? 'Absen Pulang WFA Disetujui'
-            : 'Absen Pulang WFA Ditolak';
-        $pesan = $att->wfa_status === 'WFA Disetujui'
-            ? "Pengajuan pulang WFA tanggal {$att->tanggal} pukul {$att->keluar} WIB telah disetujui ({$att->status_pulang})."
-            : "Pengajuan pulang WFA tanggal {$att->tanggal} ditolak. Anda wajib melakukan absen pulang WFO.";
-        $detail = $att->wfa_status === 'WFA Disetujui'
-            ? "Disetujui oleh {$att->wfa_approved_by}. Alasan Anda: {$att->wfa_alasan}"
-            : "Catatan penolakan ({$att->wfa_approved_by}): {$att->wfa_catatan_penolakan}";
+    // ==========================================
+    // WFA (ALUR LAMA TETAP DIPERTAHANKAN)
+    // ==========================================
+    $isLegacyWfaRequest =
+        !$att->wfa_status &&
+        $att->tipe === 'WFO' &&
+        $att->pulang_tipe === 'WFA';
 
-        AppNotification::create([
-            'target_role' => 'Tim',
-            'user_id' => $att->user_id,
-            'tipe' => 'wfa',
-            'judul' => $judul,
-            'pesan' => $pesan,
-            'detail' => $detail,
-            'target_link' => 'Absensi',
-            'is_read' => false,
-        ]);
-
+    if (!$att->wfa_status && !$isLegacyWfaRequest) {
         return response()->json([
-            'message' => "Pengajuan pulang WFA berhasil diproses ({$att->wfa_status}).",
-            'wfa_status' => $att->wfa_status,
-            'wfa_catatan_penolakan' => $att->wfa_catatan_penolakan,
-            'keluar' => $att->keluar,
-            'status_pulang' => $att->status_pulang,
-        ]);
+            'message' => 'Pengajuan pulang WFA tidak ditemukan.',
+        ], 422);
     }
+
+    if (
+        $att->wfa_status &&
+        $att->wfa_status !== 'Menunggu Persetujuan'
+    ) {
+        return response()->json([
+            'message' => 'Pengajuan pulang WFA sudah diproses.',
+        ], 422);
+    }
+
+    $att->wfa_status = $data['status'];
+    $att->wfa_approved_by = $approvedBy;
+
+    if ($isApproved) {
+        $att->wfa_catatan_penolakan = null;
+
+        $jamPulang = $att->wfa_jam_request ?: now()->format('H:i');
+
+        $att->keluar = $jamPulang;
+        $att->pulang_tipe = 'WFA';
+
+        $schedule = WorkScheduleService::resolveFor(
+            $att->user,
+            $att->tanggal
+        );
+
+        $att->status_pulang = WorkScheduleService::evaluateClockOut(
+            $jamPulang,
+            $schedule
+        );
+    } else {
+        $att->wfa_catatan_penolakan = $rejectionNote;
+        $att->keluar = null;
+        $att->status_pulang = null;
+    }
+
+    $att->save();
+
+    $judul = $isApproved
+        ? 'Absen Pulang WFA Disetujui'
+        : 'Absen Pulang WFA Ditolak';
+
+    $pesan = $isApproved
+        ? "Pengajuan pulang WFA tanggal {$att->tanggal} pukul {$att->keluar} WIB telah disetujui ({$att->status_pulang})."
+        : "Pengajuan pulang WFA tanggal {$att->tanggal} ditolak. Anda wajib melakukan absen pulang WFO.";
+
+    $detail = $isApproved
+        ? "Disetujui oleh {$att->wfa_approved_by}. Alasan Anda: {$att->wfa_alasan}"
+        : "Catatan penolakan ({$att->wfa_approved_by}): {$att->wfa_catatan_penolakan}";
+
+    AppNotification::create([
+        'target_role' => 'Tim',
+        'user_id' => $att->user_id,
+        'tipe' => 'wfa',
+        'judul' => $judul,
+        'pesan' => $pesan,
+        'detail' => $detail,
+        'target_link' => 'Absensi',
+        'is_read' => false,
+    ]);
+
+    return response()->json([
+        'message' => "Pengajuan pulang WFA berhasil diproses ({$att->wfa_status}).",
+        'request_type' => 'WFA',
+        'request_status' => $att->wfa_status,
+        'wfa_status' => $att->wfa_status,
+        'wfa_catatan_penolakan' => $att->wfa_catatan_penolakan,
+        'keluar' => $att->keluar,
+        'status_pulang' => $att->status_pulang,
+    ]);
+}
 
     public function pergerakanIndex(Request $request): JsonResponse
     {

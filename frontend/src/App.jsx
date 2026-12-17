@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Dashboard from './Dashboard';
 import AbsensiPage from './AbsensiPage';
 import DailyMovement from './DailyMovement';
@@ -214,6 +214,24 @@ export default function App({ onLogout }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef(null);
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (
+        notifOpen &&
+        notifRef.current &&
+        !notifRef.current.contains(event.target)
+      ) {
+        setNotifOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [notifOpen]);
   const [isPic, setIsPic] = useState(false);
   const [picPendingCount, setPicPendingCount] = useState(0);
   const [notifications, setNotifications] = useState(() =>
@@ -598,7 +616,8 @@ export default function App({ onLogout }) {
             </span>
           </div>
 
-          <TopbarUserControls
+          <div ref={notifRef}>
+            <TopbarUserControls
             profile={profile}
             subtitle={profile.jabatan || profile.divisi || 'Tim'}
             unreadCount={unreadNotifCount}
@@ -650,7 +669,8 @@ export default function App({ onLogout }) {
                 </div>
               </div>
             )}
-          />
+            />
+          </div>
         </header>
 
         {/* ================= HALAMAN ================= */}

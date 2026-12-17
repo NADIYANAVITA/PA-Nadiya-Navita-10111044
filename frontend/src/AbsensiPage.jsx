@@ -1,4 +1,4 @@
-
+import { cekRealisasiHarian } from './LaporanHarian';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import jsQR from 'jsqr';
 import {
@@ -139,6 +139,8 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
   const [pulangTipe, setPulangTipe] = useState('WFO');
   const [wfaAlasan, setWfaAlasan] = useState('');
   const [wfaError, setWfaError] = useState('');
+  const [earlyLeaveReason, setEarlyLeaveReason] = useState('');
+  const [earlyLeaveError, setEarlyLeaveError] = useState('');
   const [modalTab, setModalTab] = useState('selfie');
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -255,6 +257,11 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
   const canRequestWfaPulang = Boolean(today?.masuk && !today?.keluar && today?.tipe === 'WFO' && !isWfaRejected);
   const isPulang = Boolean(today?.masuk && !today?.keluar);
   const sudahSelesai = Boolean(today?.masuk && today?.keluar);
+  const isEarlyWfoRequest =
+  isPulang &&
+  today?.tipe === 'WFO' &&
+  pulangTipe === 'WFO' &&
+  clock() < activeSchedule.jam_pulang;
 
   const startCamera = useCallback(async () => {
     try {
@@ -328,8 +335,8 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
     navigator.geolocation.getCurrentPosition(
       position => {
         setLocation(
-          `${position.coords.latitude.toFixed(4)}, ${position.coords.longitude.toFixed(4)}`
-        );
+        `${position.coords.latitude.toFixed(6)}, ${position.coords.longitude.toFixed(6)}`
+      );
       },
       () => setLocation('Lokasi tidak tersedia')
     );
@@ -401,6 +408,8 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
     setPulangTipe(isWfaRejected ? 'WFO' : (today?.tipe === 'WFA' ? 'WFA' : 'WFO'));
     setWfaAlasan('');
     setWfaError('');
+    setEarlyLeaveReason('');
+    setEarlyLeaveError('');
     setModalTab('selfie');
     setCapturedPhoto(null);
     setQrCode('');
@@ -415,7 +424,17 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
   };
 
   const handleSubmit = async () => {
-    if (submitting) return;
+  if (submitting) return;
+
+  // Cek realisasi sebelum melakukan absen pulang
+  if (isPulang) {
+    const pemeriksaan = cekRealisasiHarian(todayDateStr);
+
+    if (!pemeriksaan.bolehAbsenPulang) {
+      alert(pemeriksaan.pesan);
+      return;
+    }
+  }
 
     if (modalTab === 'selfie' && !capturedPhoto) {
       alert('Ambil foto terlebih dahulu.');
@@ -430,6 +449,10 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
     if (isPulang && canRequestWfaPulang && pulangTipe === 'WFA' && !wfaAlasan.trim()) {
       setWfaError('Alasan pulang WFA wajib diisi dan tidak boleh kosong.');
       return;
+    }
+    if (isEarlyWfoRequest && !earlyLeaveReason.trim()    ) {
+    setEarlyLeaveError('Alasan pulang lebih awal wajib diisi    .');
+    return;
     }
 
     setSubmitting(true);
@@ -450,8 +473,9 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
             email: profile?.email,
             metode,
             pulang_tipe: isWfaRejected ? 'WFO' : pulangTipe,
-            wfa_alasan: pulangTipe === 'WFA' ? wfaAlasan.trim() : null,
-            qr_code: modalTab === 'qr' ? qrCode.trim() : null,
+           wfa_alasan: pulangTipe === 'WFA' ? wfaAlasan.trim() : null,
+           early_leave_reason: isEarlyWfoRequest ? earlyLeaveReason.trim() : null,
+           qr_code: modalTab === 'qr' ? qrCode.trim() : null,
             foto: capturedPhoto,
           });
           updatedToday = res.today;
@@ -938,7 +962,36 @@ export default function AbsensiPage({ profile, onAfterAbsenMasuk }) {
                 )}
               </div>
             )}
+            {isEarlyWfoRequest && (
+  <div className="profile-form-group" style={{ marginBottom: 16 }}>
+    <label htmlFor="early-leave-reason">
+      Alasan Pulang Lebih Awal *
+    </label>
 
+    <textarea
+      id="early-leave-reason"
+      rows={3}
+      className="profile-input"
+      placeholder="Jelaskan alasan Anda pulang lebih awal (wajib diisi)..."
+      value={earlyLeaveReason}
+      onChange={e => {
+        setEarlyLeaveReason(e.target.value);
+        if (earlyLeaveError) setEarlyLeaveError('');
+      }}
+    />
+
+    {earlyLeaveError && (
+      <div className="pim-error-text">
+        {earlyLeaveError}
+      </div>
+    )}
+
+    <p className="card-subtitle" style={{ marginTop: 6 }}>
+      Pengajuan pulang lebih awal akan dikirim kepada Pimpinan
+      untuk mendapatkan persetujuan.
+    </p>
+  </div>
+)}
             {isPulang && isWfaRejected && (
               <div className="profil-alert error" style={{ marginBottom: 14 }}>
                 Pengajuan pulang WFA ditolak. Anda wajib memilih metode <strong>Pulang WFO</strong>.
